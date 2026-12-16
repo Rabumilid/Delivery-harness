@@ -208,6 +208,18 @@ async def _resume_background_work() -> None:
         _spawn(_work(r["request_id"], route, body))
 
 
+async def _resume_orders() -> None:
+    """A door restart must not strand a build: re-run unfinished new_product orders
+    (snapshot and discovery are resumable; versions.start reuses a healthy process)."""
+    from harness import orders
+    for r in store.query("SELECT order_id, kind, state FROM orders "
+                         "WHERE state NOT IN ('live', 'failed')"):
+        if r["kind"] == "change":
+            continue
+        events.log("order_resume", order_id=r["order_id"], state=r["state"])
+        _spawn(orders.run(r["order_id"]))
+
+
 def _startup_checks() -> None:
     if not config.simhours_secret() and not all(config.relay_settings()):
         msg = ("SIMHOURS_SECRET is missing: set it in .env (or the environment). "
@@ -317,6 +329,7 @@ class AuthAndLog:
                 if msg["type"] == "lifespan.startup":
                     _startup_checks()
                     _spawn(_resume_background_work())
+                    _spawn(_resume_orders())
                     if relay.start():
                         print("relay: polling Sim Hours inbox", file=sys.stderr, flush=True)
                 elif msg["type"] == "lifespan.shutdown":

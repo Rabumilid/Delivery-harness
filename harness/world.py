@@ -111,7 +111,7 @@ class WorldClient:
             if r.is_error:
                 text = payload if isinstance(payload, str) else json.dumps(payload)
                 raise WorldError(tool, text[:1000], retryable=bool(_TRANSIENT_TEXT.search(text)))
-            return payload
+            return unwrap_envelope(tool, payload)
         return await self._retrying(tool, args, op, deadline_s, attempt_timeout_s)
 
     async def _retrying(self, tool: str, args: dict[str, Any], op, deadline_s: float,
@@ -148,6 +148,20 @@ class WorldClient:
             await asyncio.sleep(delay * (0.5 + random.random()))
             delay = min(delay * 2, 8.0)
 
+
+def unwrap_envelope(tool: str, payload: Any) -> Any:
+    """Sim Hours worlds answer {ok, data: {status, replayed, response, tool}, error, grade}.
+    ok=false -> WorldError; ok=true -> data["response"] when present, else data."""
+    if not (isinstance(payload, dict) and "ok" in payload and ("data" in payload or "error" in payload)
+            and set(payload) <= {"ok", "data", "error", "grade"}):
+        return payload
+    if payload.get("ok") is False:
+        text = json.dumps(payload, default=str)
+        raise WorldError(tool, text[:1000], retryable=bool(_TRANSIENT_TEXT.search(text)))
+    data = payload.get("data")
+    if isinstance(data, dict) and "response" in data and set(data) <= {"status", "replayed", "response", "tool"}:
+        return data["response"]
+    return data
 
 
 # ------------------------------------------------------------------ read-only snapshot
