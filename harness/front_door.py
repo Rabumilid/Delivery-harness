@@ -8,21 +8,23 @@ import asyncio
 import hashlib
 import hmac
 import json
+import logging
+import random
 import re
+import sys
 import time
 from typing import Any
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 
-from harness import config, events, orders, router, store
+from harness import config, events, orders, router, samples, store
+
+log = logging.getLogger("front_door")
 
 mcp = MCPServer(name=config.HARNESS_NAME, version=config.HARNESS_VERSION)
 
 _bg_tasks: set[asyncio.Task] = set()
-
-DELIVER_BUDGET_S = 115.0  # contract deadline is 120 s for this scenario
-
 
 def _spawn(coro) -> None:
     t = asyncio.get_running_loop().create_task(coro)
@@ -94,6 +96,40 @@ async def order_status(order_id: str) -> dict[str, Any]:
             "release": o["release"]}
 
 
+async def _work(request_id: str, route: dict[str, Any], body: dict[str, Any]) -> dict[str, Any]:
+    """Forward to the app, retrying transient failures until BACKGROUND_WORK_S. Records the
+    outcome in deliveries.final_json whether or not the door is still waiting for it."""
+    t0 = time.monotonic()
+    delay, attempt = 0.5, 0
+    while True:
+        attempt += 1
+        try:
+            resp = await router.forward(route, body, timeout=120.0)
+            resp["request_id"] = request_id
+            store.record_final(request_id, resp)
+            events.log("deliver_work_done", request_id=request_id, version=route["version"],
+                       status=resp.get("status"), attempts=attempt,
+                       seconds=round(time.monotonic() - t0, 3))
+            return resp
+        except Exception as e:
+            events.log("deliver_work_error", request_id=request_id, version=route["version"],
+                       attempt=attempt, error=repr(e)[:500])
+            if time.monotonic() - t0 > config.BACKGROUND_WORK_S:
+                fail = {"request_id": request_id, "status": "failed", "error": repr(e)[:500],
+                        "served_by_version": route["version"]}
+                store.record_final(request_id, fail)
+                events.log("deliver_work_failed", request_id=request_id, level="ERROR")
+                return fail
+            await asyncio.sleep(delay * (0.5 + random.random()))
+            delay = min(delay * 2, 10.0)
+            route = router.get(body["product_id"]) or route  # a switch may have happened
+
+
+def _deferred(request_id: str, version: str | None, why: str) -> dict[str, Any]:
+    return {"request_id": request_id, "status": "deferred", "served_by_version": version,
+            "summary": why}
+
+
 @mcp.tool()
 async def deliver(
     product_id: str,
@@ -108,15 +144,15 @@ async def deliver(
     if state == "done":
         events.log("deliver_replay", request_id=request_id, product_id=product_id)
         return stored  # type: ignore[return-value]
-    if state == "pending":
+    if state == "pending":  # same request_id in flight: wait for its answer
         while time.monotonic() - t0 < config.DELIVER_WAIT_S:
-            await asyncio.sleep(0.5)
+            await asyncio.sleep(0.25)
             d = store.get_delivery(request_id)
             if d and d["state"] == "done":
                 events.log("deliver_replay", request_id=request_id, product_id=product_id,
                            waited_s=round(time.monotonic() - t0, 2))
                 return json.loads(d["response_json"])
-        raise RuntimeError(f"request {request_id} is still being processed; retry later")
+        return _deferred(request_id, None, "this request is already being processed")
 
     route = router.get(product_id)
     if route is None:
@@ -128,19 +164,47 @@ async def deliver(
         return resp
     body = {"product_id": product_id, "request_id": request_id, "kind": kind,
             "virtual_now": virtual_now, "payload": payload}
+    task = asyncio.get_running_loop().create_task(_work(request_id, route, body))
+    _bg_tasks.add(task)
+    task.add_done_callback(_bg_tasks.discard)
+    budget = config.DELIVER_BUDGET_S - (time.monotonic() - t0)
+    background = False
     try:
-        resp = await router.forward(route, body, timeout=DELIVER_BUDGET_S - (time.monotonic() - t0))
-    except Exception as e:
-        store.release_delivery(request_id)  # let a retry run it again
-        events.log("deliver_error", request_id=request_id, product_id=product_id,
-                   version=route["version"], error=repr(e))
-        raise RuntimeError(f"temporary failure handling {request_id}; please retry") from e
-    resp["request_id"] = request_id
-    store.finish_delivery(request_id, resp)
+        resp = await asyncio.wait_for(asyncio.shield(task), timeout=max(0.1, budget))
+        if resp.get("status") == "failed":  # cannot happen inside the budget; be safe
+            raise asyncio.TimeoutError
+    except asyncio.TimeoutError:
+        background = True
+        resp = _deferred(request_id, route["version"],
+                         f"{kind} received; still working on it, will finish in the background")
+    store.finish_delivery(request_id, resp, background=background)
     events.log("deliver_done", request_id=request_id, product_id=product_id, kind_=kind,
                status=resp.get("status"), version=resp.get("served_by_version"),
-               seconds=round(time.monotonic() - t0, 3))
+               background=background, seconds=round(time.monotonic() - t0, 3))
     return resp
+
+
+async def _resume_background_work() -> None:
+    rows = store.recover_deliveries_on_startup()
+    for r in rows:
+        route = router.get(r["product_id"])
+        if not route:
+            continue
+        body = {"product_id": r["product_id"], "request_id": r["request_id"], "kind": r["kind"],
+                "virtual_now": r["virtual_now"], "payload": json.loads(r["payload_json"])}
+        events.log("deliver_resume", request_id=r["request_id"])
+        _spawn(_work(r["request_id"], route, body))
+
+
+def _startup_checks() -> None:
+    if not config.simhours_secret():
+        msg = ("SIMHOURS_SECRET is missing: set it in .env (or the environment). "
+               "Every request will be rejected with 401 until it is set.")
+        log.error(msg)
+        print(f"ERROR: {msg}", file=sys.stderr, flush=True)
+        events.log("config_error", level="ERROR", message=msg)
+    events.log("front_door_start", version=config.HARNESS_VERSION,
+               response_mode=config.RESPONSE_MODE, deliver_budget_s=config.DELIVER_BUDGET_S)
 
 
 # ------------------------------------------------------------------ auth
@@ -195,6 +259,14 @@ class AuthAndLog:
         self.app = app
 
     async def __call__(self, scope, receive, send):
+        if scope["type"] == "lifespan":
+            async def lifespan_receive():
+                msg = await receive()
+                if msg["type"] == "lifespan.startup":
+                    _startup_checks()
+                    _spawn(_resume_background_work())
+                return msg
+            return await self.app(scope, lifespan_receive, send)
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
         if scope["path"] in ("/healthz", "/healthz/"):
@@ -214,6 +286,10 @@ class AuthAndLog:
                    **_summarize_rpc(body))
         if not ok:
             return await _plain(send, 401, json.dumps({"error": why}).encode())
+        try:
+            samples.save(body)
+        except Exception as e:  # never let sampling break a call
+            events.log("payload_sample_error", error=repr(e))
 
         replayed = False
 
@@ -236,7 +312,8 @@ async def _plain(send, status: int, body: bytes) -> None:
 _mcp_app = mcp.streamable_http_app(
     streamable_http_path="/mcp",
     stateless_http=True,
-    json_response=False,  # SSE mode: keepalive pings keep long deliver calls alive through proxies
+    # sse: keepalive pings keep long calls alive through proxies; json: plain JSON bodies
+    json_response=config.RESPONSE_MODE == "json",
     transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
 )
 app = AuthAndLog(_mcp_app)

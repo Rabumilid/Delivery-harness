@@ -17,7 +17,8 @@ CREATE TABLE IF NOT EXISTS orders (
 );
 CREATE TABLE IF NOT EXISTS deliveries (
   request_id TEXT PRIMARY KEY, product_id TEXT, kind TEXT, virtual_now TEXT, payload_json TEXT,
-  state TEXT, response_json TEXT, version TEXT, created REAL, updated REAL
+  state TEXT, response_json TEXT, version TEXT, created REAL, updated REAL,
+  bg INTEGER DEFAULT 0, final_json TEXT, final_at REAL
 );
 CREATE TABLE IF NOT EXISTS routes (
   product_id TEXT PRIMARY KEY, version TEXT, port INTEGER, order_id TEXT, updated REAL
@@ -131,9 +132,10 @@ def claim_delivery(request_id: str, product_id: str, kind: str, virtual_now: str
         r = c.execute("SELECT state, response_json, updated FROM deliveries WHERE request_id=?",
                       (request_id,)).fetchone()
         if r is None:
-            c.execute("INSERT INTO deliveries VALUES (?,?,?,?,?,?,?,?,?,?)",
+            c.execute("INSERT INTO deliveries (request_id, product_id, kind, virtual_now, "
+                      "payload_json, state, created, updated) VALUES (?,?,?,?,?,?,?,?)",
                       (request_id, product_id, kind, virtual_now, json.dumps(payload), "pending",
-                       None, None, now, now))
+                       now, now))
             return "new", None
         if r["state"] == "done":
             return "done", json.loads(r["response_json"])
@@ -143,11 +145,29 @@ def claim_delivery(request_id: str, product_id: str, kind: str, virtual_now: str
         return "pending", None
 
 
-def finish_delivery(request_id: str, response: dict[str, Any]) -> None:
+def finish_delivery(request_id: str, response: dict[str, Any], background: bool = False) -> None:
+    """Store the answer given to Sim Hours. background=True: work continues after the answer."""
     with tx() as c:
-        c.execute("UPDATE deliveries SET state='done', response_json=?, version=?, updated=? "
+        c.execute("UPDATE deliveries SET state='done', response_json=?, version=?, updated=?, bg=? "
                   "WHERE request_id=?",
-                  (json.dumps(response), response.get("served_by_version"), time.time(), request_id))
+                  (json.dumps(response), response.get("served_by_version"), time.time(),
+                   1 if background else 0, request_id))
+
+
+def record_final(request_id: str, result: dict[str, Any]) -> None:
+    """Outcome of the actual work (may arrive after the door already answered `deferred`)."""
+    with tx() as c:
+        c.execute("UPDATE deliveries SET final_json=?, final_at=? WHERE request_id=?",
+                  (json.dumps(result), time.time(), request_id))
+
+
+def recover_deliveries_on_startup() -> list[dict[str, Any]]:
+    """Single door process: any `pending` row lost its owner, so drop the claim (a retry re-runs
+    it). Rows answered `deferred` whose background work never finished are returned to resume."""
+    with tx() as c:
+        c.execute("DELETE FROM deliveries WHERE state='pending'")
+        rows = c.execute("SELECT * FROM deliveries WHERE bg=1 AND final_json IS NULL").fetchall()
+    return [dict(r) for r in rows]
 
 
 def release_delivery(request_id: str) -> None:

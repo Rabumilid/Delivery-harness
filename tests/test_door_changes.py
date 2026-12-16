@@ -1,0 +1,118 @@
+"""Response modes, 60 s deliver budget (shortened here), stub guard, payload samples, snapshot."""
+import asyncio
+import json
+import sqlite3
+import time
+from pathlib import Path
+
+import httpx
+import pytest
+
+from harness.signed_client import call, signed_client
+from tests.conftest import SECRET
+
+UNREACHABLE = {"mcp_url": "http://127.0.0.1:1/mcp", "factory_token": "fact-secret-token-1",
+               "app_token": "app-secret-token-2", "expires_at": "2026-12-17T00:00:00Z"}
+
+
+def _order(order_id, world, client="Halden Trail Outfitters"):
+    return dict(order_id=order_id, run_id="r1", kind="new_product", client_name=client,
+                request_text="Build the refund desk for Halden Trail", world=world,
+                virtual_now="2026-11-20T09:00:00-05:00")
+
+
+async def _wait_state(c, order_id, states=("live", "failed"), timeout=40):
+    t0 = time.monotonic()
+    while time.monotonic() - t0 < timeout:
+        s = await call(c, "order_status", order_id=order_id)
+        if s["state"] in states:
+            return s
+        await asyncio.sleep(0.3)
+    raise AssertionError(f"order stuck: {s}")
+
+
+@pytest.mark.parametrize("door_env", [{"RESPONSE_MODE": "sse"}, {"RESPONSE_MODE": "json"}],
+                         indirect=True, ids=["sse", "json"])
+async def test_both_response_modes(front_door, door_env):
+    async with signed_client(front_door, SECRET) as c:
+        assert (await call(c, "describe"))["contract_version"] == "1"
+        assert (await call(c, "submit_order", **_order("m1", UNREACHABLE)))["accepted"]
+        await _wait_state(c, "m1")
+        r = await call(c, "deliver", product_id="hrd-m1", request_id="d1", kind="ticket.created",
+                       virtual_now="2026-11-20T09:00:00-05:00", payload={"ticket_id": "T1"})
+        assert r["served_by_version"] == "0.1.0" and r["request_id"] == "d1"
+    ev = [json.loads(line) for line in Path(door_env["HARNESS_EVENTS"]).read_text().splitlines()]
+    assert any(e["kind"] == "front_door_start" and e["response_mode"] == door_env["RESPONSE_MODE"]
+               for e in ev)
+
+
+@pytest.mark.parametrize("door_env", [{"DELIVER_BUDGET_S": "2", "APP_TEST_HOOKS": "1"}],
+                         indirect=True)
+async def test_budget_defers_then_finishes_in_background(front_door, door_env):
+    async with signed_client(front_door, SECRET) as c:
+        await call(c, "submit_order", **_order("b1", UNREACHABLE))
+        await _wait_state(c, "b1")
+        args = dict(product_id="hrd-b1", request_id="slow1", kind="ticket.created",
+                    virtual_now="2026-11-20T09:00:00-05:00", payload={"_test_sleep_s": 4})
+        t0 = time.monotonic()
+        first, dup = await asyncio.gather(call(c, "deliver", **args), call(c, "deliver", **args))
+        assert time.monotonic() - t0 < 3.5
+        assert first["status"] == "deferred" and "background" in first["summary"]
+        assert dup == first
+        await asyncio.sleep(3.5)
+        again = await call(c, "deliver", **args)
+        assert again == first  # the answer given never changes
+    row = sqlite3.connect(door_env["HARNESS_DB"]).execute(
+        "SELECT bg, final_json FROM deliveries WHERE request_id='slow1'").fetchone()
+    assert row[0] == 1 and json.loads(row[1])["served_by_version"] == "0.1.0"
+
+
+async def test_guard_refuses_mark_build_complete_on_stub(front_door, door_env):
+    async with signed_client(front_door, SECRET) as c:
+        await call(c, "submit_order", **_order("g1", UNREACHABLE))
+        s = await _wait_state(c, "g1")
+    assert s["state"] == "failed"
+    assert "refusing mark_build_complete" in s["note"] and "stub" in s["note"]
+    ev = Path(door_env["HARNESS_EVENTS"]).read_text()
+    assert '"guard_refused"' in ev
+
+
+async def test_payload_samples_and_world_snapshot(front_door, door_env, fake_world):
+    async with signed_client(front_door, SECRET) as c:
+        await call(c, "submit_order", **_order("s1", fake_world))
+        await _wait_state(c, "s1")
+        await call(c, "deliver", product_id="hrd-s1", request_id="k1", kind="approval.decided",
+                   virtual_now="2026-11-20T10:00:00-05:00", payload={"event_id": "e1"})
+    notes = Path(door_env["HARNESS_NOTES_DIR"])
+    sub = list((notes / "payload_samples" / "submit_order").glob("*.json"))
+    assert len(sub) == 1
+    assert list((notes / "payload_samples" / "deliver.approval.decided").glob("*.json"))
+    tools = json.loads((notes / "world_tools.json").read_text())
+    assert {t["name"] for t in tools["factory_tools"]} >= {"view", "helpdesk_get_ticket"}
+    assert json.loads((notes / "view.json").read_text())["world"] == "fake"
+    for f in notes.rglob("*.json"):
+        text = f.read_text()
+        assert "fact-secret-token-1" not in text and "app-secret-token-2" not in text, f
+        assert SECRET not in text, f
+    assert "secret-token" not in Path(door_env["HARNESS_EVENTS"]).read_text()
+
+
+@pytest.mark.parametrize("door_env", [{"SIMHOURS_SECRET": ""}], indirect=True)
+async def test_missing_secret_is_loud(front_door, door_env):
+    async with httpx.AsyncClient() as h:
+        r = await h.post(front_door, content=b"{}", headers={"Authorization": "Bearer x"})
+    assert r.status_code == 401 and "SIMHOURS_SECRET" in r.text
+    assert '"config_error"' in Path(door_env["HARNESS_EVENTS"]).read_text()
+
+
+async def test_world_client_retries_503(isolated_env, monkeypatch):
+    from tests.conftest import _serve
+    from harness.world import WorldClient
+    env = {**isolated_env, "FAKE_503_FIRST": "2"}
+    proc, port = _serve("fake_world.server:app", env, "/mcp")
+    try:
+        async with WorldClient(f"http://127.0.0.1:{port}/mcp", "fake-factory-token-123") as w:
+            r = await w.call("helpdesk_get_ticket", {"ticket_id": "T9"}, deadline_s=20)
+        assert r["ticket_id"] == "T9"
+    finally:
+        proc.terminate()
