@@ -134,10 +134,23 @@ async def _run_new_product(o: dict[str, Any]) -> None:
         store.update_order(oid, state="live", stage="routed", release=FIRST_VERSION,
                            note="synthetic world: release calls skipped")
         return
-    if await mark_build_complete(store.get_order(oid), FIRST_VERSION):  # type: ignore[arg-type]
-        store.update_order(oid, state="live", stage="build_complete", release=FIRST_VERSION,
-                           note=f"version {FIRST_VERSION} live")
-        events.log("order_live", order_id=oid, product_id=pid, version=FIRST_VERSION)
+    if halden and os.environ.get("HOLD_RELEASE") == "1":
+        # Review pause (Phase 1 clock is frozen): wait for var/release-<order_id>.go before
+        # mark_build_complete, so real schemas / policy / answers can be checked first.
+        go = config.VAR_DIR / f"release-{oid}.go"
+        store.update_order(oid, stage="review_hold", note=f"waiting for {go.name}")
+        events.log("release_hold", order_id=oid, go_file=str(go))
+        while not go.exists():
+            await asyncio.sleep(2)
+        events.log("release_go", order_id=oid)
+        route = router.get(pid)  # a reviewed fix may have been deployed as a new version
+        version = route["version"] if route else FIRST_VERSION
+    else:
+        version = FIRST_VERSION
+    if await mark_build_complete(store.get_order(oid), version):  # type: ignore[arg-type]
+        store.update_order(oid, state="live", stage="build_complete", release=version,
+                           note=f"version {version} live")
+        events.log("order_live", order_id=oid, product_id=pid, version=version)
 
 
 async def _run_change(o: dict[str, Any]) -> None:
