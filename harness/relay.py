@@ -17,7 +17,7 @@ from typing import Any
 from harness import config, events, samples, store, webhooks
 from harness.world import WorldClient, WorldError
 
-POLLERS = 3           # guide: max 4 concurrent polls
+POLLERS = 2           # guide: max 4 concurrent polls; 2 + 2 old ones during a restart = 4
 WAIT_S = 20           # guide: 0-25
 MAX_OUTPUT = 60_000   # guide: output <= 64 KiB
 
