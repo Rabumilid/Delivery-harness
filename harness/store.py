@@ -29,6 +29,23 @@ CREATE TABLE IF NOT EXISTS world_events (
   source TEXT, received REAL, done_json TEXT, done REAL
 );
 CREATE TABLE IF NOT EXISTS world_webhook_ids (webhook_id TEXT PRIMARY KEY, event_key TEXT);
+CREATE TABLE IF NOT EXISTS decisions (
+  ticket_key TEXT PRIMARY KEY, product_id TEXT, ticket_id TEXT, policy_version TEXT,
+  state TEXT, status TEXT, summary TEXT, plan_json TEXT, facts_json TEXT, created REAL,
+  updated REAL
+);
+CREATE TABLE IF NOT EXISTS effects (
+  idem_key TEXT PRIMARY KEY, ticket_key TEXT, action TEXT, args_json TEXT, state TEXT,
+  result_json TEXT, created REAL, updated REAL
+);
+CREATE TABLE IF NOT EXISTS approvals (
+  approval_id TEXT PRIMARY KEY, ticket_key TEXT, line_id TEXT, amount INTEGER,
+  after_json TEXT, state TEXT, decision TEXT, created REAL, updated REAL
+);
+CREATE TABLE IF NOT EXISTS policy_versions (
+  product_id TEXT, version TEXT, effective_from TEXT, params_json TEXT, source TEXT,
+  PRIMARY KEY (product_id, version)
+);
 CREATE TABLE IF NOT EXISTS routes (
   product_id TEXT PRIMARY KEY, version TEXT, port INTEGER, order_id TEXT, updated REAL
 );

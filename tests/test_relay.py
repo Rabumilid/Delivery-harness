@@ -144,3 +144,13 @@ async def test_pollers_survive_too_many_polls(relay_and_door):
     assert r["refused"] > 0
     ev = open(env["HARNESS_EVENTS"]).read()
     assert '"relay_poll_refused"' in ev
+
+
+async def test_relay_webhook_under_args(relay_and_door):
+    base, env = relay_and_door
+    env_ = {"type": "refund.settled", "timestamp": "2026-12-14T10:00:00-05:00",
+            "data": {"refund_id": "rf9", "order_id": "HT-1", "amount": 17200, "status": "settled"}}
+    await _enqueue(base, {"message_id": "w9", "run_id": "run-x", "kind": "webhook",
+                          "delivery": 1, "args": {"webhook_id": "wh9", "body": env_}})
+    r = await _replies(base, 1)
+    assert r["replies"][0]["output"]["received"] is True

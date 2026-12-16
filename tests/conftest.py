@@ -36,6 +36,7 @@ def isolated_env(tmp_path, monkeypatch):
         "HARNESS_CONVERSATIONS_DIR": str(tmp_path / "conversations"),
         "HARNESS_DOTENV": str(tmp_path / "no.env"),
         "ALLOW_HTTP_WORLD": "1",
+        "APP_IS_STUB": "0",
         "SIMHOURS_RELAY_URL": "",
         "SIMHOURS_RELAY_KEY": "",
     }

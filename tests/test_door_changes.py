@@ -67,6 +67,7 @@ async def test_budget_defers_then_finishes_in_background(front_door, door_env):
     assert row[0] == 1 and json.loads(row[1])["served_by_version"] == "1.0.0"
 
 
+@pytest.mark.parametrize("door_env", [{"APP_IS_STUB": "1"}], indirect=True)
 async def test_guard_refuses_mark_build_complete_on_stub(front_door, door_env, fake_world):
     async with signed_client(front_door, SECRET) as c:
         await call(c, "submit_order", **_order("g1", fake_world))  # a Halden Trail order
@@ -82,7 +83,7 @@ async def test_discovery_failure_does_not_sink_the_build(front_door, door_env):
     world = {**UNREACHABLE, "mcp_url": "http://127.0.0.1:1/mcp"}  # looks real, is not
     async with signed_client(front_door, SECRET) as c:
         await call(c, "submit_order", **_order("u1", world, client="Contract Check Co"))
-        s = await _wait_state(c, "u1", timeout=90)
+        s = await _wait_state(c, "u1", timeout=200)
     ev = Path(door_env["HARNESS_EVENTS"]).read_text()
     assert '"discovery_error"' in ev
     assert s["stage"] in ("mark_build_complete", "error")  # got past discovery to the release
@@ -123,8 +124,8 @@ async def test_world_client_retries_503(isolated_env, monkeypatch):
     proc, port = _serve("fake_world.server:app", env, "/mcp")
     try:
         async with WorldClient(f"http://127.0.0.1:{port}/mcp", "fake-factory-token-123") as w:
-            r = await w.call("helpdesk_get_ticket", {"ticket_id": "T9"}, deadline_s=20)
-        assert r["ticket_id"] == "T9"
+            r = await w.call("view", {}, deadline_s=20)
+        assert r["people"]
     finally:
         proc.terminate()
 

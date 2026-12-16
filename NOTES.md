@@ -111,3 +111,30 @@ factory-contract-check scenario expects mark_build_complete.
 - Guard (approved 14:05): Halden orders need the real app before mark_build_complete; other
   clients may release the minimal app.
 - Synthetic (non-https) worlds: no world calls; the app is still started and routed.
+
+## Phase 3: decision core (15:30 UTC)
+Source of truth: notes/policy/ and conversations/ once a Halden run has happened (none yet, so all
+values are the brief's fallback, marked `default: true` in mold/halden-trail.yaml).
+Defaults we had to invent (to confirm with the people / policy page on the first run):
+- Label fee also applies to store credit (E3 152.00, E7 82.00 imply it); taken once per return,
+  from the first line.
+- R3 defective: replacement issued directly (with free label) unless the customer refuses one;
+  out_of_stock -> full refund (+ shipping line if the order has one), approval if above limit.
+  No shipping refund on a replacement.
+- Wrong item / damaged on arrival: full refund + free label (+ shipping line), or exchange if the
+  customer asks for one.
+- R2 (day 31-60): we offer credit (amount stated) or exchange and set waiting_on_customer, unless
+  the customer already chose credit or exchange.
+- R8 gift recipient: credit within 60 days; late gift credit also gets the v2 bonus.
+- R10 applies to credits as well as refunds; more than one line above the limit -> person.
+- R11 hand-off: internal note + with_person, no customer reply.
+- Approval rejected: polite reply + internal note + with_person.
+- refund.settled: recorded only; we reply at refund time, not at settlement.
+- Policy version chosen by the ticket's created_at (helpdesk), else the delivery's virtual_now.
+Safe default: extraction unknown, order not found/unreadable, several matching orders, cannot
+tell the item, no delivery date, non-integer money, unfillable tool argument, any failed effect
+-> internal note + with_person, no money.
+Webhooks over relay: kind "webhook" items, NOT Standard-Webhooks signed (guide); authenticated by
+the relay key. Over HTTPS: /hooks/<product_id> verified with world.webhook_secret. Both dedupe on
+webhook-id and event id; approval uses compare-and-set so only the first decision acts, and the
+amount executed is the one fixed at request time.

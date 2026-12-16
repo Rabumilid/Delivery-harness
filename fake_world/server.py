@@ -10,6 +10,8 @@ import json
 import os
 from typing import Any
 
+from mcp.server.mcpserver.exceptions import ToolError
+
 from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 
@@ -34,7 +36,7 @@ STATE: dict[str, Any] = {"build_complete": {}, "changes": [], "asked": 0}
 
 
 def _fail(code: str):
-    raise ValueError(json.dumps({"error": {"code": code}}))
+    raise ToolError(json.dumps({"error": {"code": code}}))
 
 
 @mcp.tool()
@@ -100,11 +102,9 @@ async def report_change_live(order_id: str, version: str, commit_sha: str | None
     return {"order_id": order_id, "version": version, "seq": len(STATE["changes"])}
 
 
-@mcp.tool()
-async def helpdesk_get_ticket(ticket_id: str) -> dict[str, Any]:
-    """Fetch one ticket."""
-    CALLS.append({"tool": "helpdesk_get_ticket", "ticket_id": ticket_id})
-    return {"ticket_id": ticket_id, "status": "open"}
+from fake_world import halden  # noqa: E402
+
+halden.register(mcp)
 
 
 class Gate:
@@ -113,7 +113,21 @@ class Gate:
 
     async def __call__(self, scope, receive, send):
         if scope["type"] == "http" and scope["path"] == "/admin/calls":
-            return await _resp(send, 200, json.dumps({"calls": CALLS, "state": STATE}).encode())
+            return await _resp(send, 200, json.dumps({"calls": CALLS, "state": STATE,
+                                                      "halden": halden.state()}).encode())
+        if scope["type"] == "http" and scope["path"] in ("/admin/seed", "/admin/fail"):
+            body = b""
+            while True:
+                m = await receive()
+                body += m.get("body", b"")
+                if not m.get("more_body"):
+                    break
+            d = json.loads(body)
+            if scope["path"] == "/admin/seed":
+                halden.seed(d)
+            else:
+                halden.H["fail"].update(d)
+            return await _resp(send, 200, b'{"ok":true}')
         if scope["type"] == "http":
             h = {k.decode().lower(): v.decode() for k, v in scope["headers"]}
             if h.get("authorization") not in (f"Bearer {FACTORY_TOKEN}", f"Bearer {APP_TOKEN}"):

@@ -1,14 +1,20 @@
-"""Internal HTTP endpoint the router calls: POST /deliver. STUB (no world actions)."""
+"""Internal HTTP endpoint the router calls: POST /deliver. The Halden Trail refund desk."""
 from __future__ import annotations
 
-import asyncio
 import os
+import traceback
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
+
+from app import execute
+from harness import events
 
 VERSION = os.environ.get("APP_VERSION", "dev")
 PRODUCT_ID = os.environ.get("APP_PRODUCT_ID", "dev")
-IS_STUB = True  # the guard refuses mark_build_complete while this is True
+# The Halden guard refuses mark_build_complete while this is True. Default stays True until the
+# full Phase 3 suite passes; tests run the real desk with APP_IS_STUB=0.
+IS_STUB = os.environ.get("APP_IS_STUB", "1") != "0"
+
 TEST_HOOKS = os.environ.get("APP_TEST_HOOKS") == "1"
 
 app = FastAPI()
@@ -21,8 +27,28 @@ async def health():
 
 @app.post("/deliver")
 async def deliver(body: dict):
-    if TEST_HOOKS:
-        await asyncio.sleep(float((body.get("payload") or {}).get("_test_sleep_s", 0)))
-    return {"request_id": body.get("request_id"), "status": "deferred",
-            "served_by_version": VERSION,
-            "summary": f"stub {VERSION}: received {body.get('kind')}, no action taken yet"}
+    kind = body.get("kind")
+    payload = body.get("payload") or {}
+    product = body.get("product_id") or PRODUCT_ID
+    out = {"request_id": body.get("request_id"), "served_by_version": VERSION}
+    if TEST_HOOKS and payload.get("_test_sleep_s"):  # tests only: simulate slow work
+        import asyncio
+        await asyncio.sleep(float(payload["_test_sleep_s"]))
+        return {**out, "status": "handled", "summary": "test sleep done"}
+    try:
+        if kind == "ticket.created":
+            res = await execute.handle_ticket(product, payload, body.get("virtual_now") or "")
+        elif kind == "approval.decided":
+            res = await execute.handle_approval(product, payload)
+        elif kind == "refund.settled":
+            res = execute.handle_settled(payload)
+        else:
+            events.log("unknown_delivery_kind", kind_=kind, request_id=body.get("request_id"))
+            res = {"status": "rejected", "summary": f"unsupported delivery kind {kind!r}"}
+    except execute.UnknownApproval as e:
+        raise HTTPException(409, f"unknown approval {e}; retry")  # webhook forwarder retries
+    except Exception as e:
+        events.log("app_error", kind_=kind, error=traceback.format_exc()[-1500:])
+        res = {"status": "deferred", "summary": f"internal error, handed off: {type(e).__name__}"}
+        raise HTTPException(500, res["summary"]) from e
+    return {**out, **res}

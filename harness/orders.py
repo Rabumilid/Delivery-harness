@@ -155,6 +155,11 @@ async def _run_change(o: dict[str, Any]) -> None:
         return _fail(oid, "wait_base", f"no live base build for product {pid}")
     route = router.get(pid)
     new_version = bump_minor(route["version"] if route else None)
+    if is_real_halden_order(base):
+        from app import policy as policy_mod  # policy v2 as dated data, from the change text
+        pol, fallback = policy_mod.save_v2(pid, o["virtual_now"], o.get("request_text") or "")
+        events.log("policy_v2", order_id=oid, effective_from=o["virtual_now"],
+                   params={k: v for k, v in pol.__dict__.items()}, fallback=fallback)
     store.update_order(oid, state="testing", stage="tests", note=f"preparing {new_version}")
     store.update_order(oid, state="deploying", stage="start_version", note=new_version)
     port = await versions.start(pid, new_version)  # new process; old one keeps serving

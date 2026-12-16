@@ -6,6 +6,7 @@ import time
 from pathlib import Path
 
 import httpx
+import pytest
 
 from harness.signed_client import call, signed_client
 from tests.conftest import SECRET
@@ -75,6 +76,7 @@ async def test_contract_check_order_then_change(front_door, door_env, fake_world
     assert '"route_switch"' in ev and '"report_change_live"' in ev
 
 
+@pytest.mark.parametrize("door_env", [{"APP_IS_STUB": "1"}], indirect=True)
 async def test_halden_order_discovers_then_guard_refuses_stub(front_door, door_env, fake_world):
     async with signed_client(front_door, SECRET) as c:
         await call(c, "submit_order", **_order("ht-1", fake_world, "Halden Trail"))

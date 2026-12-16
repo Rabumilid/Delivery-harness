@@ -10,6 +10,8 @@ import json
 import os
 from typing import Any
 
+from mcp.server.mcpserver.exceptions import ToolError
+
 from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 
@@ -32,7 +34,7 @@ async def endpoint_inbox_next(wait_s: int = 20) -> dict[str, Any]:
     global _open_polls
     if _open_polls >= MAX_POLLS:
         REFUSED[0] += 1
-        raise ValueError(json.dumps({"error": {"code": "relay_too_many_polls",
+        raise ToolError(json.dumps({"error": {"code": "relay_too_many_polls",
                                                "message": "at most N long-polls at once"}}))
     _open_polls += 1
     try:

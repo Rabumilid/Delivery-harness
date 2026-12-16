@@ -60,8 +60,10 @@ def call_parts(item: dict[str, Any]) -> tuple[str | None, dict[str, Any]]:
 
 def webhook_envelope(item: dict[str, Any]) -> tuple[dict[str, Any] | None, str | None]:
     """The {"type","timestamp","data"} envelope of a webhook item, and its webhook id."""
-    for cand in (item, *(item.get(k) for k in ("webhook", "body", "payload", "event", "envelope")
-                         if isinstance(item.get(k), dict))):
+    for cand in (item, *(item.get(k) for k in ("args", "webhook", "body", "payload", "event",
+                                               "envelope") if isinstance(item.get(k), dict)),
+                 *(item["args"].get(k) for k in ("body", "payload", "event", "envelope", "webhook")
+                   if isinstance(item.get("args"), dict) and isinstance(item["args"].get(k), dict))):
         if isinstance(cand, dict) and "type" in cand and "data" in cand:
             wid = _first(item, "webhook_id") or _first(cand, "webhook_id", "id")
             headers = item.get("headers") or {}
