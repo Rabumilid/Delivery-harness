@@ -399,19 +399,36 @@ def handle_settled(envelope: dict[str, Any]) -> dict[str, Any]:
 
 # ------------------------------------------------------------------ schedule.*
 
-def handle_schedule(product: str, kind: str, payload: dict[str, Any]) -> dict[str, Any]:
-    """schedule.daily_summary (and other schedule.* ticks): read-only summary from our own
-    decision records. No world writes, no money."""
+def _daily_summary(product: str, kind: str, payload: dict[str, Any]) -> str:
     rows = store.query("SELECT status, state, COUNT(*) n FROM decisions WHERE product_id=? "
                        "GROUP BY status, state", (product,))
     by: dict[str, int] = {}
     for r in rows:
         k = r["status"] or r["state"] or "unknown"
         by[k] = by.get(k, 0) + int(r["n"])
-    pend = store.query_one("SELECT COUNT(*) n FROM approvals WHERE state='pending' AND ticket_key LIKE ?", (f"{product}:%",))
-    total = sum(by.values())
+    pend = store.query_one("SELECT COUNT(*) n FROM approvals WHERE state='pending' AND ticket_key LIKE ?",
+                           (f"{product}:%",))
     parts = ", ".join(f"{v} {k}" for k, v in sorted(by.items())) or "none"
-    summary = (f"{kind}: {total} tickets decided ({parts}); "
-               f"{int(pend['n']) if pend else 0} approvals open")
-    events.log("schedule_tick", kind_=kind, product=product, summary=summary)
+    return (f"daily summary: {sum(by.values())} tickets decided ({parts}); "
+            f"{int(pend['n']) if pend else 0} approvals open")
+
+
+def _retry_sweep(product: str, kind: str, payload: dict[str, Any]) -> str:
+    n = store.query_one("SELECT COUNT(*) n FROM decisions WHERE product_id=? AND state='retry'", (product,))
+    return f"retry sweep: {int(n['n']) if n else 0} tickets waiting on a read retry"
+
+
+# schedule.<job> -> read-only job. No job may move money or write to the world.
+SCHEDULE_JOBS = {"daily_summary": _daily_summary, "retry_sweep": _retry_sweep}
+
+
+def handle_schedule(product: str, kind: str, payload: dict[str, Any]) -> dict[str, Any]:
+    job = kind.split(".", 1)[1] if "." in kind else kind
+    fn = SCHEDULE_JOBS.get(job)
+    if fn is None:
+        summary = f"{kind}: no job registered for this schedule; no action taken, no money moved"
+    else:
+        summary = fn(product, kind, payload)
+    events.log("schedule_tick", kind_=kind, product=product, job=job, known=fn is not None,
+               summary=summary)
     return {"status": "handled", "summary": summary[:2000]}
