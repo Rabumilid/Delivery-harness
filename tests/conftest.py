@@ -9,7 +9,7 @@ from pathlib import Path
 # blank every real Sim Hours setting so test servers cannot reach the real relay or world.
 os.environ["HARNESS_DOTENV"] = "/nonexistent/.env"
 for _k in ("SIMHOURS_SECRET", "SIMHOURS_SIGNING_SECRET", "SIMHOURS_RELAY_URL",
-           "SIMHOURS_RELAY_KEY", "ANTHROPIC_API_KEY"):
+           "SIMHOURS_RELAY_KEY", "ANTHROPIC_API_KEY", "MODEL_API_KEY"):
     os.environ.pop(_k, None)
 
 import pytest  # noqa: E402

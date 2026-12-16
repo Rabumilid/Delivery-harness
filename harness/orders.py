@@ -12,6 +12,8 @@ clients (factory-contract-check) may use the minimal app. World calls only go to
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime, timezone
+import time
 import os
 import subprocess
 import traceback
@@ -108,14 +110,50 @@ async def run(order_id: str) -> None:
         events.log("order_traceback", order_id=order_id, error=traceback.format_exc())
 
 
+AUTO_RELEASE_FRACTION = float(os.environ.get("HOLD_AUTO_FRACTION", "0.6"))
+DEFAULT_BUILD_LIMIT_S = 3600.0
+
+
+def _iso(ts: float) -> str:
+    return datetime.fromtimestamp(ts, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _parse_ts(v: Any) -> float | None:
+    try:
+        return datetime.fromisoformat(str(v).replace("Z", "+00:00")).timestamp()
+    except (TypeError, ValueError):
+        return None
+
+
+def build_deadline(o: dict[str, Any], snap: dict[str, Any]) -> tuple[float, list[str]]:
+    """Real-time end of the build phase: the earliest of (order received + view phase
+    real_limit_s) and world.expires_at when that is a real future time. Fallback 3600 s."""
+    received = float(o.get("created") or time.time())
+    cands: list[tuple[float, str]] = []
+    view = snap.get("view") if isinstance(snap, dict) else None
+    run = ((view or {}).get("data") or view or {}).get("run") or {}
+    phase = run.get("phase") or {}
+    if phase.get("real_limit_s"):
+        cands.append((received + float(phase["real_limit_s"]),
+                      f"view.run.phase.real_limit_s={phase['real_limit_s']}"))
+    exp = _parse_ts((o.get("world") or {}).get("expires_at"))
+    if exp and exp > time.time():
+        cands.append((exp, f"world.expires_at={(o.get('world') or {}).get('expires_at')}"))
+    if not cands:
+        cands.append((received + DEFAULT_BUILD_LIMIT_S, "default 3600 s"))
+    best = min(cands)
+    return best[0], [c[1] for c in cands]
+
+
 async def _run_new_product(o: dict[str, Any]) -> None:
     oid, pid = o["order_id"], o["product_id"]
     w = o.get("world") or {}
     real_world = config.world_url_ok(w.get("mcp_url")) and bool(w.get("factory_token"))
     halden = is_real_halden_order(o)
+    snap: dict[str, Any] = {}
     if real_world:
         store.update_order(oid, state="discovering", stage="snapshot", note="reading world tools")
-        await world.snapshot(oid, w)
+        snap = await world.snapshot(oid, w)
         store.update_order(oid, stage="ask_person", note="interviewing the client's people")
         try:
             found = await discovery.run(o, halden)
@@ -138,11 +176,32 @@ async def _run_new_product(o: dict[str, Any]) -> None:
         # Review pause (Phase 1 clock is frozen): wait for var/release-<order_id>.go before
         # mark_build_complete, so real schemas / policy / answers can be checked first.
         go = config.VAR_DIR / f"release-{oid}.go"
-        store.update_order(oid, stage="review_hold", note=f"waiting for {go.name}")
-        events.log("release_hold", order_id=oid, go_file=str(go))
+        deadline, sources = build_deadline(o, snap)
+        hold_start = time.time()
+        auto_at = hold_start + AUTO_RELEASE_FRACTION * max(0.0, deadline - hold_start)
+        events.log("release_hold", order_id=oid, go_file=str(go), level="WARNING",
+                   build_deadline=_iso(deadline), deadline_sources=sources,
+                   remaining_s=round(deadline - hold_start), auto_release_at=_iso(auto_at),
+                   manual=f"scripts/release.sh {oid}")
+        store.update_order(oid, stage="review_hold",
+                           note=f"waiting for {go.name}; auto-release at {_iso(auto_at)}")
+        last_tick = 0.0
         while not go.exists():
-            await asyncio.sleep(2)
-        events.log("release_go", order_id=oid)
+            now = time.time()
+            if now >= auto_at:
+                events.log("release_auto", order_id=oid, level="WARNING",
+                           reason=f"{int(AUTO_RELEASE_FRACTION * 100)}% of the build time used",
+                           build_deadline=_iso(deadline))
+                break
+            if now - last_tick >= (30 if auto_at - now > 120 else 10):
+                last_tick = now
+                left = int(auto_at - now)
+                events.log("release_countdown", order_id=oid,
+                           auto_release_in=f"{left // 60}m{left % 60:02d}s",
+                           build_deadline_in=f"{int(deadline - now) // 60}m")
+            await asyncio.sleep(1)
+        if go.exists():
+            events.log("release_go", order_id=oid)
         route = router.get(pid)  # a reviewed fix may have been deployed as a new version
         version = route["version"] if route else FIRST_VERSION
     else:

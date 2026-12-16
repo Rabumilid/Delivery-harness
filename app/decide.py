@@ -158,6 +158,8 @@ def decide(facts: Facts, ticket: Ticket, order: Order | None, policy: Policy, no
         return handoff("injury or safety incident reported (R11)", ["R11"], v)
     if facts.legal_threat:
         return handoff("legal threat (R11)", ["R11"], v)
+    if getattr(facts, "dispute", False):
+        return handoff("customer reports a payment dispute or chargeback (R11)", ["R11"], v)
     # R9: need an order number or an email matching the order
     if order is None:
         if order_lookup_failed:

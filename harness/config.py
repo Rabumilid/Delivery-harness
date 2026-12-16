@@ -68,3 +68,9 @@ def relay_settings() -> tuple[str, str]:
     if key.lower().startswith("bearer "):
         key = key[7:].strip()
     return url, key
+
+
+def model_api_key() -> str:
+    """MODEL_API_KEY (Anthropic) from the environment, else .env. Empty -> keyword extraction only."""
+    file_vals = dotenv_values(DOTENV_PATH) if DOTENV_PATH.exists() else {}
+    return (os.environ.get("MODEL_API_KEY") or file_vals.get("MODEL_API_KEY") or "").strip()

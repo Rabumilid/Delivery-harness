@@ -17,6 +17,7 @@ from app import policy as policy_mod
 from app import worldapi as api
 from app.decide import Effect, Plan, Ticket, decide, handoff, money
 from app.extract import extract
+from app.model_extract import merge, model_labels
 from harness import events, store
 from harness.world import WorldClient, WorldError
 
@@ -88,7 +89,11 @@ async def run_effect(w: WorldClient, ctx: dict[str, Any], e: Effect, section: st
     elif e.action == "reply":
         res = await api.call(w, "helpdesk_reply", body=p["body"], **common)
     elif e.action == "note":
-        res = await api.call(w, "helpdesk_note", body=p["body"], **common)
+        if api.resolve(w, "helpdesk_note") is None:  # some worlds offer no internal note
+            res = {"skipped": "no note tool offered"}
+            events.log("note_skipped", ticket=ctx["tkey"], body=p["body"][:200])
+        else:
+            res = await api.call(w, "helpdesk_note", body=p["body"], **common)
     elif e.action == "set_status":
         res = await api.call(w, "helpdesk_set_status", status=p["status"], **common)
     elif e.action == "request_approval":
@@ -197,7 +202,7 @@ async def _decide(w: WorldClient, product: str, ticket_id: str, tkey: str,
     if t.get("merged_into"):
         return Plan("handled", "solved", [], [], f"ticket merged into {t['merged_into']}; nothing to do",
                     policy_version=pol.version), ctx
-    facts = extract(t["text"])
+    facts = merge(extract(t["text"]), await model_labels(t["text"]))
     email = t["email"] or facts.customer_email
     order, lookup_failed = None, False
     order_id = payload.get("order_id") or t["order_id"] or facts.order_number_text
@@ -316,3 +321,23 @@ def handle_settled(envelope: dict[str, Any]) -> dict[str, Any]:
     events.log("refund_settled", refund_id=d.get("refund_id"), order_id=d.get("order_id"),
                amount=d.get("amount"))
     return {"status": "handled", "summary": f"refund {d.get('refund_id')} settled; recorded"}
+
+
+# ------------------------------------------------------------------ schedule.*
+
+def handle_schedule(product: str, kind: str, payload: dict[str, Any]) -> dict[str, Any]:
+    """schedule.daily_summary (and other schedule.* ticks): read-only summary from our own
+    decision records. No world writes, no money."""
+    rows = store.query("SELECT status, state, COUNT(*) n FROM decisions WHERE product_id=? "
+                       "GROUP BY status, state", (product,))
+    by: dict[str, int] = {}
+    for r in rows:
+        k = r["status"] or r["state"] or "unknown"
+        by[k] = by.get(k, 0) + int(r["n"])
+    pend = store.query_one("SELECT COUNT(*) n FROM approvals WHERE state='pending' AND ticket_key LIKE ?", (f"{product}:%",))
+    total = sum(by.values())
+    parts = ", ".join(f"{v} {k}" for k, v in sorted(by.items())) or "none"
+    summary = (f"{kind}: {total} tickets decided ({parts}); "
+               f"{int(pend['n']) if pend else 0} approvals open")
+    events.log("schedule_tick", kind_=kind, product=product, summary=summary)
+    return {"status": "handled", "summary": summary[:2000]}

@@ -20,6 +20,7 @@ class Facts:
     is_gift_recipient: bool = False
     injury_or_safety: bool = False
     legal_threat: bool = False
+    dispute: bool = False            # chargeback / payment dispute mentioned by the customer
     declines_replacement: bool = False
     customer_email: str | None = None
     order_number_text: str | None = None
@@ -36,9 +37,13 @@ def _any(text: str, pats: list[str]) -> str | None:
 
 INJURY = [r"\binjur", r"\bhurt\b", r"\bburn(ed|t|s)?\b", r"\bcut (my|his|her)", r"\bhospital",
           r"\bbleed", r"\bsafety\b", r"\bfire\b", r"\bsmoke\b", r"\bexplod", r"\belectric shock",
-          r"\bunsafe\b", r"\ber visit\b", r"\bemergency room"]
+          r"\bunsafe\b", r"\ber visit\b", r"\bemergency room", r"\bflared? up", r"\bcaught fire",
+          r"\bscald", r"\bblister", r"\bmelt(ed)?\b"]
 LEGAL = [r"\blawyer", r"\battorney", r"\bsue\b", r"\bsuing\b", r"\blawsuit", r"\blegal action",
          r"\bcourt\b", r"\bsmall claims", r"\bconsumer protection"]
+DISPUTE = [r"\bchargeback", r"charge back", r"\bdispute (the|this|a)? ?(charge|payment|transaction)",
+           r"(opened|filed|file|open) a (dispute|claim) with (my|the) (bank|card)", r"\bpaypal (claim|dispute)",
+           r"\bdisputed\b", r"\bdispute\b.*\b(bank|card)\b"]
 DOA = [r"arrived (damaged|broken|cracked|smashed|torn)", r"damaged (on|in) (arrival|transit|shipping)",
        r"(box|package|parcel) was (crushed|damaged)", r"came (broken|damaged|cracked)",
        r"broken (when|on) (it )?arriv"]
@@ -64,7 +69,7 @@ DECLINE_REPL = [r"(don'?t|do not) want a replacement", r"no replacement", r"refu
 def extract(text: str) -> Facts:
     t = text or ""
     f = Facts()
-    for name, pats, attr in (("injury", INJURY, "injury_or_safety"), ("legal", LEGAL, "legal_threat"),
+    for name, pats, attr in (("injury", INJURY, "injury_or_safety"), ("legal", LEGAL, "legal_threat"), ("dispute", DISPUTE, "dispute"),
                              ("gift", GIFT, "is_gift_recipient"), ("missing", MISSING, "missing_parts"),
                              ("decline_replacement", DECLINE_REPL, "declines_replacement")):
         hit = _any(t, pats)

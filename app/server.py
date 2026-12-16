@@ -42,6 +42,8 @@ async def deliver(body: dict):
             res = await execute.handle_approval(product, payload)
         elif kind == "refund.settled":
             res = execute.handle_settled(payload)
+        elif isinstance(kind, str) and kind.startswith("schedule."):
+            res = execute.handle_schedule(product, kind, payload)
         else:
             events.log("unknown_delivery_kind", kind_=kind, request_id=body.get("request_id"))
             res = {"status": "rejected", "summary": f"unsupported delivery kind {kind!r}"}

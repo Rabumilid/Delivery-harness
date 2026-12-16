@@ -37,22 +37,64 @@ SYN: dict[str, list[str]] = {
 }
 
 
+# Real worlds name some tools differently from the brief (seen in the contract-check world:
+# payments_get, payments_issue_credit). First name offered by the token wins.
+TOOL_ALIASES: dict[str, list[str]] = {
+    "payments_get_order": ["payments_get_order", "payments_get", "payments_order_get"],
+    "payments_find_orders": ["payments_find_orders", "payments_find", "payments_search"],
+    "payments_credit": ["payments_credit", "payments_issue_credit", "payments_store_credit"],
+    "payments_exchange": ["payments_exchange", "payments_issue_exchange"],
+    "payments_replacement": ["payments_replacement", "payments_issue_replacement"],
+    "payments_label": ["payments_label", "payments_return_label", "payments_issue_label"],
+    "helpdesk_note": ["helpdesk_note", "helpdesk_add_note", "helpdesk_internal_note"],
+    "helpdesk_customer_returns": ["helpdesk_customer_returns", "helpdesk_returns"],
+}
+# Our semantic value -> acceptable values, tried in order against the schema's enum.
+ENUM_ALIASES: dict[str, list[str]] = {
+    "with_person": ["with_person", "escalated", "open"],
+    "waiting_on_customer": ["waiting_on_customer", "pending", "waiting"],
+    "solved": ["solved", "closed"],
+}
+
+
 class Unfillable(WorldError):
     pass
 
 
+def resolve(w: WorldClient, tool: str) -> str | None:
+    for name in TOOL_ALIASES.get(tool, [tool]):
+        if name in w.tools:
+            return name
+    return None
+
+
+def _fit_enum(prop: str, value: Any, schema: dict[str, Any]) -> Any:
+    enum = ((schema.get("properties") or {}).get(prop) or {}).get("enum")
+    if not enum or value in enum:
+        return value
+    for v in ENUM_ALIASES.get(str(value), []):
+        if v in enum:
+            return v
+    raise Unfillable(prop, f"value {value!r} not in {enum}", retryable=False)
+
+
 async def call(w: WorldClient, tool: str, deadline_s: float = 30.0, **sem: Any) -> Any:
-    required, props = await w.arg_names(tool)
-    if not props and not required and tool not in w.tools:
+    if not w.tools:
+        await w.list_tools()
+    real = resolve(w, tool)
+    if real is None:
         raise Unfillable(tool, "tool not offered by this token", retryable=False)
+    tool = real
+    required, props = await w.arg_names(tool)
+    schema = (w.tools.get(tool) or {}).get("inputSchema") or {}
     args: dict[str, Any] = {}
     for prop in props:
         if prop in sem and sem[prop] is not None:
-            args[prop] = sem[prop]
+            args[prop] = _fit_enum(prop, sem[prop], schema)
             continue
         for key, syns in SYN.items():
             if prop in syns and sem.get(key) is not None:
-                args[prop] = sem[key]
+                args[prop] = _fit_enum(prop, sem[key], schema)
                 break
     missing = [r for r in required if r not in args]
     if missing:

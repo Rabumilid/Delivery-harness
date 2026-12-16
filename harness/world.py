@@ -202,9 +202,10 @@ async def snapshot(order_id: str, world: dict[str, Any]) -> dict[str, Any]:
         v = scrub(view, secrets)
         (d / "view.json").write_text(json.dumps(v, indent=2))
         (config.NOTES_DIR / "view.json").write_text(json.dumps(v, indent=2))
+        out["view"] = v
     events.log("world_snapshot", order_id=order_id,
                factory_tools=[t["name"] for t in out.get("factory_tools", [])],
                app_tools=[t["name"] for t in out.get("app_tools", [])],
                errors={k: v for k, v in out.items() if k.endswith("_error")},
                view=view is not None)
-    return out
+    return out  # includes "view" (scrubbed) when it was read
