@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
-SECRET = "test-secret"
+SECRET = "whsec_" + __import__("base64").b64encode(b"test-signing-key-32-bytes-long!!").decode()
 
 
 def _free_port() -> int:

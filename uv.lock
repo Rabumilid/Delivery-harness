@@ -262,6 +262,7 @@ dependencies = [
     { name = "mcp" },
     { name = "python-dotenv" },
     { name = "pyyaml" },
+    { name = "standardwebhooks" },
     { name = "uvicorn" },
 ]
 
@@ -279,6 +280,7 @@ requires-dist = [
     { name = "mcp", specifier = ">=2.3.0" },
     { name = "python-dotenv", specifier = ">=1.2.4" },
     { name = "pyyaml", specifier = ">=6.0.5" },
+    { name = "standardwebhooks", specifier = ">=1.4.2" },
     { name = "uvicorn", specifier = ">=0.58.0" },
 ]
 
@@ -1030,6 +1032,15 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/e5/74/65d52700401033bd2a0f230f92d909c66e08057a8adbe910acf5ad77bce0/sse_starlette-4.0.1.tar.gz", hash = "sha256:9c17694696fc98f91a5bf2b358c9e2d6c9269e44ad452f4f8feb5c124dcc9e38", size = 58971, upload-time = "2026-12-15T19:35:03.417Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/35/a0/be6debe162562af0b4cfbe5eaf75b153bd506d10bb7027ee5f559718b5aa/sse_starlette-4.0.1-py3-none-any.whl", hash = "sha256:6541e721b83e15231fff916d9880249e60a857076ef4366e0006b379584074c5", size = 23372, upload-time = "2026-12-15T19:35:02.269Z" },
+]
+
+[[package]]
+name = "standardwebhooks"
+version = "1.4.2"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/9e/d8/719cfd22d83b3b1a40bbbd923671fcd45a810162ef88bad2ad2365c34544/standardwebhooks-1.4.2.tar.gz", hash = "sha256:2170492f09d5922189a33a45202b00f478051fa9f0d3dcba1bfae0fc8dc66a75", size = 7805, upload-time = "2026-12-04T16:22:55.204Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/55/e6/5a2043be0f04b16d2cb7f5a1cb04946a76d9beea6e8191138199f93e824c/standardwebhooks-1.4.2-py3-none-any.whl", hash = "sha256:830130338b9af9274e43a6c584ae0b05cf22e36af857e49d6355352c45087f91", size = 8672, upload-time = "2026-12-04T16:22:54.303Z" },
 ]
 
 [[package]]

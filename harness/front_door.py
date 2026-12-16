@@ -17,6 +17,7 @@ from typing import Any
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
+from standardwebhooks.webhooks import Webhook, WebhookVerificationError
 
 from harness import config, events, orders, router, samples, store
 
@@ -213,6 +214,27 @@ def verify_request(headers: dict[str, str], body: bytes, secret: str,
                    now: float | None = None) -> tuple[bool, str]:
     if not secret:
         return False, "server has no SIMHOURS_SECRET configured"
+    if "webhook-signature" in headers:  # Standard Webhooks (what Sim Hours documents)
+        return verify_standard_webhooks(headers, body, secret)
+    return verify_legacy(headers, body, secret, now)
+
+
+def verify_standard_webhooks(headers: dict[str, str], body: bytes,
+                             secret: str) -> tuple[bool, str]:
+    """webhook-id / webhook-timestamp / webhook-signature: "v1,<base64 HMAC-SHA256 of
+    id.timestamp.body>"; key = base64 after whsec_. Library checks the 5 min tolerance."""
+    try:
+        Webhook(secret).verify(body, headers, json_parse=False)
+    except WebhookVerificationError as e:
+        return False, f"standard-webhooks: {e}"
+    except Exception as e:  # e.g. secret not valid base64
+        return False, f"standard-webhooks: cannot verify ({type(e).__name__})"
+    return True, "ok: standard-webhooks v1"
+
+
+def verify_legacy(headers: dict[str, str], body: bytes, secret: str,
+                  now: float | None = None) -> tuple[bool, str]:
+    """Brief's form: Authorization: Bearer <secret> + X-SimHours-Signature: t=..,v1=<hex>."""
     auth = headers.get("authorization", "")
     if not hmac.compare_digest(auth.encode(), f"Bearer {secret}".encode()):
         return False, "bad bearer token"
@@ -240,7 +262,10 @@ def signature_shape(headers: dict[str, str]) -> dict[str, Any]:
     """Shape of the auth headers for the log: key names and lengths only, never values."""
     sig = headers.get("x-simhours-signature", "")
     keys = [p.strip().partition("=")[0] for p in sig.split(",") if p.strip()]
-    sig_headers = sorted(k for k in headers if "signature" in k or k.startswith("x-simhours"))
+    sig_headers = sorted(k for k in headers if "signature" in k or k.startswith("x-simhours")
+                         or k.startswith("webhook-"))
+    if "webhook-signature" in headers:
+        keys = [p.partition(",")[0] for p in headers["webhook-signature"].split(" ") if p]
     auth = headers.get("authorization", "")
     return {"sig_keys": keys, "sig_headers": sig_headers,
             "auth_scheme": auth.split(" ", 1)[0] if auth else None,
@@ -294,7 +319,22 @@ class AuthAndLog:
                 break
         body = b"".join(chunks)
         headers = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in scope["headers"]}
-        ok, why = verify_request(headers, body, config.simhours_secret())
+        secret = config.simhours_secret()
+        ok, why = verify_request(headers, body, secret)
+        challenge = headers.get("webhook-challenge")
+        if challenge and secret:
+            events.log("inbound_challenge", method=scope["method"], path=scope["path"],
+                       auth=why, sig=signature_shape(headers))
+            try:
+                answer = Webhook(secret).endpoint_verification_response(challenge)
+            except Exception as e:
+                answer = None
+                events.log("challenge_error", error=repr(e))
+            if answer and (not ok or not body.strip()):
+                return await _plain(send, 200, b'{"ok":true}',
+                                    [(b"webhook-challenge-response", answer.encode())])
+            if answer:
+                send = _add_header(send, b"webhook-challenge-response", answer.encode())
         events.log("inbound", method=scope["method"], path=scope["path"], auth=why,
                    sig=signature_shape(headers), **_summarize_rpc(body))
         if not ok:
@@ -316,10 +356,18 @@ class AuthAndLog:
         await self.app(scope, replay, send)
 
 
-async def _plain(send, status: int, body: bytes) -> None:
+async def _plain(send, status: int, body: bytes, extra_headers: list | None = None) -> None:
     await send({"type": "http.response.start", "status": status,
-                "headers": [(b"content-type", b"application/json")]})
+                "headers": [(b"content-type", b"application/json"), *(extra_headers or [])]})
     await send({"type": "http.response.body", "body": body})
+
+
+def _add_header(send, name: bytes, value: bytes):
+    async def wrapped(msg):
+        if msg["type"] == "http.response.start":
+            msg = {**msg, "headers": [*msg.get("headers", []), (name, value)]}
+        await send(msg)
+    return wrapped
 
 
 _mcp_app = mcp.streamable_http_app(

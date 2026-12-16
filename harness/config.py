@@ -39,8 +39,11 @@ PAYLOAD_SAMPLES_PER_TOOL = 20
 
 
 def simhours_secret() -> str:
-    """From the environment, else re-read .env (so adding it to .env needs no code change)."""
-    s = os.environ.get("SIMHOURS_SECRET", "")
-    if not s and DOTENV_PATH.exists():
-        s = dotenv_values(DOTENV_PATH).get("SIMHOURS_SECRET") or ""
-    return s
+    """Signing secret (whsec_...): SIMHOURS_SIGNING_SECRET, else SIMHOURS_SECRET. From the
+    environment, else re-read .env (so adding it to .env needs no code change)."""
+    file_vals = dotenv_values(DOTENV_PATH) if DOTENV_PATH.exists() else {}
+    for key in ("SIMHOURS_SIGNING_SECRET", "SIMHOURS_SECRET"):
+        s = os.environ.get(key) or file_vals.get(key) or ""
+        if s:
+            return s
+    return ""

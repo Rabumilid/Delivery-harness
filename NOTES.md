@@ -25,3 +25,14 @@
   Retries 5xx/429/connection errors and tool errors that say 503/unavailable, resending the same
   args. Open question for Sam: does the world signal 503 as HTTP status or as a tool error?
 - The SDK client, if `server/discover` fails, falls back to the legacy `initialize` handshake.
+
+## Signature: Standard Webhooks (differs from the brief)
+- Sim Hours documents Standard Webhooks, not the brief's `Authorization: Bearer` +
+  `X-SimHours-Signature: t=..,v1=<hex>`. Headers: `webhook-id`, `webhook-timestamp`,
+  `webhook-signature: v1,<base64>`; HMAC-SHA256 over `{id}.{timestamp}.{body}` with the base64
+  key after `whsec_`; 5 min tolerance. Verified with the official `standardwebhooks` library.
+- Door: a request with `webhook-signature` is verified that way (no bearer needed); otherwise the
+  brief's form is checked. `webhook-challenge` is answered with `webhook-challenge-response`.
+- Secret: `SIMHOURS_SIGNING_SECRET`, else `SIMHOURS_SECRET` (whsec_ value).
+- 12:13 UTC: one self-test call through ngrok (describe) from this machine; its payload samples
+  (rpc.server_discover, rpc.tools_list, describe) are ours, not Sim Hours'.
