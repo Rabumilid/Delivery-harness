@@ -22,3 +22,12 @@ def test_error_raises():
 def test_other_payloads_untouched():
     p = {"message_id": "m", "ok": True}
     assert unwrap_envelope("x", p) is p
+
+
+def test_redact_world_secrets():
+    from harness.events import redact
+    r = redact({"args": {"world": {"factory_token": "a", "app_token": "b", "webhook_secret": "whsec_x",
+                                    "mcp_url": "u"}, "idempotency_key": "k"}})
+    w = r["args"]["world"]
+    assert w["factory_token"] == w["app_token"] == w["webhook_secret"] == "***" and w["mcp_url"] == "u"
+    assert r["args"]["idempotency_key"] == "k"

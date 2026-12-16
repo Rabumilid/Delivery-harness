@@ -1,6 +1,8 @@
 [project]
 name = "delivery-harness"
 version = "0.1.0"
+description = "MCP front door (Sim Hours Factory contract v1) and deterministic refund desk for the Halden Trail world"
+readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "anthropic>=2.21.0",

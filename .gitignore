@@ -1,10 +1,21 @@
+# secrets (never committed)
 .env
 .env.*
+!.env.example
+
+# Python / tooling
 .venv/
 __pycache__/
 *.pyc
-var/
 .pytest_cache/
+
+# runtime state and raw logs (local only; may hold customer test data)
+var/
 *.db
 *.db-*
-!.env.example
+events.jsonl
+notes/payload_samples/
+notes/view.json
+notes/world_tools.json
+conversations/*.jsonl
+conversations/run1-backup/

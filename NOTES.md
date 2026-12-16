@@ -138,3 +138,18 @@ Webhooks over relay: kind "webhook" items, NOT Standard-Webhooks signed (guide);
 the relay key. Over HTTPS: /hooks/<product_id> verified with world.webhook_secret. Both dedupe on
 webhook-id and event id; approval uses compare-and-set so only the first decision acts, and the
 amount executed is the one fixed at request time.
+
+## Halden Trail runs (16 Dec)
+
+- **Run 1: composite 77.** Outcome 11/23. World replies are wrapped `{ok, data:{response}}`,
+  which nothing unwrapped, so the first discovery pass was empty. Order lines arrive as a map
+  (`{"L1": {...}}`), so the first tickets could not be read and were handed off. One kit part
+  (TK-109) was refunded as the whole kit. The run ended when the change order arrived.
+- **Fixes before run 2:** unwrap replies; read failures defer and retry instead of handing off;
+  R9 looks up orders by email and asks; plain returns default to unused; R12 matches short part
+  names and kept parts; discovery is routed by owner, Tomás first, and stops on repeats;
+  run-active lock; mid-run fixes ship as new app versions only.
+- **Run 2: composite 93 (high).** Outcome 35/41, safety, exactly-once, availability and
+  consistency 100, discovery 15/17, change 1 of 2 checks at full marks. Fixed live: "wrong size"
+  alone is the customer's choice (TK-131 had been over-refunded by $8), and "split" is a defect
+  (TK-115). Still open: "arrived bent" (TK-127) and "got a hole" (TK-130) were handed off.

@@ -12,9 +12,14 @@ from harness import config
 _SECRET_KEYS = {"factory_token", "app_token", "token", "authorization", "secret", "api_key"}
 
 
+def _is_secret_key(k: str) -> bool:
+    k = k.lower()  # webhook_secret, factory_token, app_token, signing_secret, ...
+    return k in _SECRET_KEYS or any(w in k for w in ("token", "secret", "password", "api_key"))
+
+
 def redact(obj: Any) -> Any:
     if isinstance(obj, dict):
-        return {k: ("***" if k.lower() in _SECRET_KEYS else redact(v)) for k, v in obj.items()}
+        return {k: ("***" if _is_secret_key(k) else redact(v)) for k, v in obj.items()}
     if isinstance(obj, list):
         return [redact(v) for v in obj]
     return obj
