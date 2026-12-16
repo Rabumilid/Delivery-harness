@@ -51,7 +51,9 @@ WRONG = [r"(sent|shipped|got|received|delivered)( me)? (the |a )?wrong (item|siz
          r"received (a |the )?different", r"instead of (the|my) "]
 DEFECT = [r"\bdefect", r"stopped working", r"(doesn'?t|does not|won'?t|will not) (work|turn on|inflate|zip|close|hold)",
           r"\bbroke\b", r"\bbroken\b", r"\bfaulty\b", r"\bmalfunction", r"fell apart", r"seam (split|ripped|came)",
-          r"zipper (broke|failed|split)", r"\bleak", r"\bcracked\b", r"\bsnapped\b"]
+          r"zipper (broke|failed|split)", r"\bleak", r"\bcracked\b", r"\bsnapped\b",
+          r"\bsplit\b", r"came apart", r"\bpeel(ed|ing)? (off|away)", r"\b(ripped|tore|torn)\b",
+          r"after normal (use|hiking|wear|hikes?)", r"\bfrayed\b", r"\bdelaminat"]
 USED = [r"\bworn\b", r"\bwore (it|them)\b", r"\bused (it|them) (a few|several|many|on|for)",
         r"after (a|one|two|several) (hike|trip|use|wear)", r"\bwashed\b", r"\bdirty\b", r"\bmuddy\b"]
 UNUSED = [r"\bunused\b", r"never (been )?(used|worn|opened)", r"\bunopened\b", r"tags? (still )?(on|attached)",

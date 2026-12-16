@@ -217,3 +217,9 @@ def test_conflicting_condition_still_hands_off():
 def test_live_TK131_wrong_size_is_customer_choice():
     p = run("Returning the hiking socks from HO-131, unused, wrong size.", order(2400, 8, name="Hiking socks 3-pack"))
     assert [e.params["amount"] for e in eff(p, "refund")] == [1600]
+
+
+def test_live_TK115_sole_split_is_defect():
+    p = run("The sole of my approach shoes (HO-115) split along the side after normal hiking.",
+            order(13000, 20, name="Approach shoes"))
+    assert "R3" in p.clauses and p.status != "with_person"
