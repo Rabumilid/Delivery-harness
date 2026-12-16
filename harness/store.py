@@ -1,0 +1,161 @@
+"""SQLite store shared by the front door and the app versions (WAL, one connection per call)."""
+from __future__ import annotations
+
+import json
+import sqlite3
+import time
+from contextlib import contextmanager
+from typing import Any, Iterator
+
+from harness import config
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS orders (
+  order_id TEXT PRIMARY KEY, run_id TEXT, kind TEXT, product_id TEXT, client_name TEXT,
+  request_text TEXT, world_json TEXT, virtual_now TEXT, model_gateway_json TEXT,
+  state TEXT, stage TEXT, note TEXT, release_json TEXT, created REAL, updated REAL
+);
+CREATE TABLE IF NOT EXISTS deliveries (
+  request_id TEXT PRIMARY KEY, product_id TEXT, kind TEXT, virtual_now TEXT, payload_json TEXT,
+  state TEXT, response_json TEXT, version TEXT, created REAL, updated REAL
+);
+CREATE TABLE IF NOT EXISTS routes (
+  product_id TEXT PRIMARY KEY, version TEXT, port INTEGER, order_id TEXT, updated REAL
+);
+CREATE TABLE IF NOT EXISTS versions (
+  product_id TEXT, version TEXT, port INTEGER, pid INTEGER, status TEXT, started REAL,
+  PRIMARY KEY (product_id, version)
+);
+"""
+
+_initialized: set[str] = set()
+
+
+def connect() -> sqlite3.Connection:
+    path = config.DB_PATH
+    path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(path, timeout=30, isolation_level=None)  # autocommit; explicit BEGIN
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA busy_timeout=30000")
+    if str(path) not in _initialized:
+        conn.executescript(SCHEMA)
+        _initialized.add(str(path))
+    return conn
+
+
+@contextmanager
+def tx() -> Iterator[sqlite3.Connection]:
+    """Write transaction taken up front (BEGIN IMMEDIATE) so check-then-insert is atomic."""
+    conn = connect()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        yield conn
+        conn.execute("COMMIT")
+    except BaseException:
+        conn.execute("ROLLBACK")
+        raise
+    finally:
+        conn.close()
+
+
+def query(sql: str, args: tuple = ()) -> list[sqlite3.Row]:
+    conn = connect()
+    try:
+        return conn.execute(sql, args).fetchall()
+    finally:
+        conn.close()
+
+
+def query_one(sql: str, args: tuple = ()) -> sqlite3.Row | None:
+    rows = query(sql, args)
+    return rows[0] if rows else None
+
+
+# ---------------------------------------------------------------- orders
+
+def insert_order(o: dict[str, Any]) -> bool:
+    """Insert once. Returns True if new, False if this order_id was already known."""
+    now = time.time()
+    with tx() as c:
+        if c.execute("SELECT 1 FROM orders WHERE order_id=?", (o["order_id"],)).fetchone():
+            return False
+        c.execute(
+            "INSERT INTO orders VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (o["order_id"], o.get("run_id"), o.get("kind"), o.get("product_id"), o.get("client_name"),
+             o.get("request_text"), json.dumps(o.get("world") or {}), o.get("virtual_now"),
+             json.dumps(o.get("model_gateway")), "queued", "accepted", "", None, now, now),
+        )
+        return True
+
+
+def get_order(order_id: str) -> dict[str, Any] | None:
+    r = query_one("SELECT * FROM orders WHERE order_id=?", (order_id,))
+    if not r:
+        return None
+    d = dict(r)
+    d["world"] = json.loads(d.pop("world_json") or "{}")
+    d["model_gateway"] = json.loads(d.pop("model_gateway_json") or "null")
+    d["release"] = json.loads(d.pop("release_json") or "null")
+    return d
+
+
+def update_order(order_id: str, **fields: Any) -> None:
+    if "release" in fields:
+        fields["release_json"] = json.dumps(fields.pop("release"))
+    fields["updated"] = time.time()
+    cols = ", ".join(f"{k}=?" for k in fields)
+    with tx() as c:
+        c.execute(f"UPDATE orders SET {cols} WHERE order_id=?", (*fields.values(), order_id))
+
+
+def orders_for_product(product_id: str) -> list[dict[str, Any]]:
+    rows = query("SELECT order_id FROM orders WHERE product_id=? ORDER BY created", (product_id,))
+    return [get_order(r["order_id"]) for r in rows]  # type: ignore[misc]
+
+
+# ---------------------------------------------------------------- deliveries (door idempotency)
+
+STALE_PENDING_S = 150.0
+
+
+def claim_delivery(request_id: str, product_id: str, kind: str, virtual_now: str,
+                   payload: Any) -> tuple[str, dict[str, Any] | None]:
+    """Atomically claim a request_id.
+
+    Returns ("new", None) if we own it now, ("done", response) if already answered,
+    ("pending", None) if another call is working on it.
+    """
+    now = time.time()
+    with tx() as c:
+        r = c.execute("SELECT state, response_json, updated FROM deliveries WHERE request_id=?",
+                      (request_id,)).fetchone()
+        if r is None:
+            c.execute("INSERT INTO deliveries VALUES (?,?,?,?,?,?,?,?,?,?)",
+                      (request_id, product_id, kind, virtual_now, json.dumps(payload), "pending",
+                       None, None, now, now))
+            return "new", None
+        if r["state"] == "done":
+            return "done", json.loads(r["response_json"])
+        if now - r["updated"] > STALE_PENDING_S:  # owner died: take over
+            c.execute("UPDATE deliveries SET updated=? WHERE request_id=?", (now, request_id))
+            return "new", None
+        return "pending", None
+
+
+def finish_delivery(request_id: str, response: dict[str, Any]) -> None:
+    with tx() as c:
+        c.execute("UPDATE deliveries SET state='done', response_json=?, version=?, updated=? "
+                  "WHERE request_id=?",
+                  (json.dumps(response), response.get("served_by_version"), time.time(), request_id))
+
+
+def release_delivery(request_id: str) -> None:
+    """Drop a pending claim after an internal failure so a retry can run it again."""
+    with tx() as c:
+        c.execute("DELETE FROM deliveries WHERE request_id=? AND state='pending'", (request_id,))
+
+
+def get_delivery(request_id: str) -> dict[str, Any] | None:
+    r = query_one("SELECT * FROM deliveries WHERE request_id=?", (request_id,))
+    return dict(r) if r else None

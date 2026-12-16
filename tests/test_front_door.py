@@ -1,0 +1,70 @@
+import asyncio
+import hashlib
+import hmac
+import time
+
+from harness.front_door import verify_request
+from harness.signed_client import call, sign_headers, signed_client
+from tests.conftest import SECRET
+
+BODY = b'{"jsonrpc":"2.0","id":1,"method":"tools/call"}'
+
+
+def _h(body=BODY, secret=SECRET, t=None):
+    return {k.lower(): v for k, v in sign_headers(secret, body, t).items()}
+
+
+def test_signature_ok():
+    assert verify_request(_h(), BODY, SECRET) == (True, "ok")
+
+
+def test_bad_bearer():
+    h = _h()
+    h["authorization"] = "Bearer nope"
+    assert not verify_request(h, BODY, SECRET)[0]
+
+
+def test_tampered_body():
+    assert verify_request(_h(), BODY + b" ", SECRET)[1] == "bad signature"
+
+
+def test_stale_timestamp():
+    t = int(time.time()) - 301
+    assert "tolerance" in verify_request(_h(t=t), BODY, SECRET)[1]
+    t = int(time.time()) - 299
+    assert verify_request(_h(t=t), BODY, SECRET)[0]
+
+
+def test_signature_is_over_t_dot_body():
+    t = int(time.time())
+    v1 = hmac.new(SECRET.encode(), f"{t}.".encode() + BODY, hashlib.sha256).hexdigest()
+    h = {"authorization": f"Bearer {SECRET}", "x-simhours-signature": f"t={t},v1={v1}"}
+    assert verify_request(h, BODY, SECRET)[0]
+
+
+WORLD = {"mcp_url": "http://127.0.0.1:1/mcp", "factory_token": "f", "app_token": "a",
+         "expires_at": "2026-12-17T00:00:00Z"}
+
+
+async def test_contract_roundtrip(front_door):
+    async with signed_client(front_door, SECRET) as c:
+        d = await call(c, "describe")
+        assert d["contract_version"] == "1"
+        args = dict(order_id="o1", run_id="r1", kind="new_product", client_name="Halden Trail",
+                    request_text="build", world=WORLD, virtual_now="2026-11-20T09:00:00-05:00")
+        a1 = await call(c, "submit_order", **args)
+        a2 = await call(c, "submit_order", **args)
+        assert a1["accepted"] and a1["product_id"] == a2["product_id"]
+        st = await call(c, "order_status", order_id="o1")
+        assert st["state"] in {"queued", "discovering", "building", "testing", "deploying",
+                               "live", "failed"}
+        r = await call(c, "deliver", product_id="unknown", request_id="x1", kind="ticket.created",
+                       virtual_now="2026-11-20T09:00:00-05:00", payload={})
+        assert r["status"] == "rejected" and r["request_id"] == "x1"
+
+
+async def test_unsigned_rejected(front_door):
+    import httpx
+    async with httpx.AsyncClient() as h:
+        r = await h.post(front_door, content=BODY, headers={"Authorization": f"Bearer {SECRET}"})
+    assert r.status_code == 401
