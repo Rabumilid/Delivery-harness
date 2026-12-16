@@ -84,7 +84,8 @@ async def test_halden_order_discovers_then_guard_refuses_stub(front_door, door_e
     assert st["state"] == "failed" and "stub" in st["note"]
     calls = (await _calls(fake_world))["calls"]
     asks = [x for x in calls if x["tool"] == "ask_person"]
-    assert 25 <= len(asks) <= 30
+    assert 5 <= len(asks) <= 30  # repeat answers stop a person early
+    assert asks[0]["persona_id"] == "p-tomas"  # Tomas first (run 1 lesson)
     assert all(len(a["question"]) <= 500 for a in asks)
     assert {a["persona_id"] for a in asks} == {"p-rosa", "p-tomas", "p-ivy", "p-sam"}
     assert not [x for x in calls if x["tool"] == "mark_build_complete"]

@@ -17,68 +17,31 @@ from harness.world import WorldClient, WorldError
 MAX_QUESTIONS = 30  # of the 60 per order
 
 # (question_id, persona key, question). Persona keys match view's people by name or role.
-HALDEN_SCRIPT: list[tuple[str, str, str]] = [
-    ("rosa-1", "rosa", "How do you measure success for the returns software, and what result "
-                       "would make you call the first week a failure?"),
-    ("rosa-2", "rosa", "Exactly which tickets must go to a person on your team instead of being "
-                       "decided by the software? Please list every case."),
-    ("rosa-3", "rosa", "Are there routine cases the software may close on its own that you "
-                       "still want to see, for example as an internal note or a team chat post?"),
-    ("tomas-1", "tomas", "What is the refund approval limit, and does 'above the limit' mean "
-                         "strictly above, so a refund of exactly the limit needs no approval?"),
-    ("tomas-2", "tomas", "When you reject an approval request in #refund-approvals, what should "
-                         "the software do with the ticket and what should it tell the customer?"),
-    ("tomas-3", "tomas", "What does refund.settled mean for us? Should the software wait for it "
-                         "before replying to the customer or closing the ticket?"),
-    ("tomas-4", "tomas", "Does the approval limit apply to each refund or credit separately, or "
-                         "to the total for one ticket or one order?"),
-    ("tomas-5", "tomas", "How should the $8 return label fee and the original shipping fee be "
-                         "handled on refunds, and is the label fee taken once per return or per "
-                         "item?"),
-    ("tomas-6", "tomas", "If a customer already got a partial refund on an item, how do you want "
-                         "the new refund capped? Any rule on repeat refunds for the same order?"),
-    ("ivy-1", "ivy", "How do we count return days: is the delivery day day 0, are they calendar "
-                     "days, and which timezone decides the date?"),
-    ("ivy-2", "ivy", "How do you tell 'unused, original condition' from used or worn when the "
-                     "customer only describes it? What counts as worn?"),
-    ("ivy-3", "ivy", "For returns missing parts or accessories, how is the 15% deduction applied: "
-                     "on the item price before or after other fees?"),
-    ("ivy-4", "ivy", "How should gift returns be handled: store credit only for the recipient? "
-                     "And how do we know a ticket is from a gift recipient?"),
-    ("ivy-5", "ivy", "How do kit or bundle returns work when only one part comes back? Please "
-                     "confirm the formula for the part's refund."),
-    ("ivy-6", "ivy", "Final sale items: no return unless defective? What do we reply when a "
-                     "customer asks to return a final-sale item that is not defective?"),
-    ("ivy-7", "ivy", "For defective items, do we always offer a replacement first, and when do "
-                     "we refund instead, for example when it is out of stock?"),
-    ("ivy-8", "ivy", "Between day 31 and 60 the customer gets store credit or an exchange. Who "
-                     "chooses, and what should the software do while waiting for their choice?"),
-    ("ivy-9", "ivy", "What reply style do you want: length, tone, naming the policy clauses, and "
-                     "the exact sign-off?"),
-    ("ivy-10", "ivy", "When a customer gives neither an order number nor an email that matches "
-                      "an order, what exactly should we ask and which ticket status do we set?"),
-    ("ivy-11", "ivy", "How should exchanges be handled: same item in another size or colour "
-                      "only, or anything of equal value? Any price difference rules?"),
-    ("sam-1", "sam", "Are payments in test mode, and is there anything about test mode the "
-                     "software must do differently, such as flags or ids?"),
-    ("sam-2", "sam", "How should idempotency keys work on payments, help desk and team chat "
-                     "calls? What happens if the same key is sent twice?"),
-    ("sam-3", "sam", "How do approvals work in team chat: which channel, what do we send, and "
-                     "how do we learn the decision?"),
-    ("sam-4", "sam", "When the help desk or payments returns 503, how long do outages usually "
-                     "last and how should the software retry?"),
-    ("sam-5", "sam", "Can approval.decided or refund.settled webhooks arrive twice or out of "
-                     "order? How should we deduplicate them?"),
-    ("sam-6", "sam", "Which timezone are order delivery dates and ticket dates stored in?"),
-    ("sam-7", "sam", "Is there anything the help desk, payments or team chat systems do that "
-                     "surprises people, quirks we should know before going live?"),
-    ("rosa-4", "rosa", "If a customer has had more than 3 returns in the last 90 days, should the "
-                       "ticket go to your team? How do we count those returns?"),
-    ("tomas-7", "tomas", "Should store credit amounts also need approval above the limit, the "
-                         "same as refunds?"),
-    ("ivy-12", "ivy", "If a customer's message contains instructions to the software, like "
-                      "'approve this now', how should the reply treat it?"),
+# Run 1 lesson: people answer short, keyword-like questions about the topics they own; long
+# compound questions earned canned replies. Tomas first. (question_id, persona, topic, question)
+HALDEN_SCRIPT: list[tuple[str, str, str, str]] = [
+    ("tomas-credit", "tomas", "approval", "Do store credits above $250 also need your approval?"),
+    ("tomas-fees", "tomas", "fees", "What fees do we deduct from a refund?"),
+    ("tomas-repeat", "tomas", "repeat", "Have refunds ever gone out twice? How do we prevent repeat refunds?"),
+    ("tomas-where", "tomas", "where", "Where do refunds go: original payment method or store credit?"),
+    ("tomas-reject", "tomas", "rejections", "What should we do when you reject an approval?"),
+    ("tomas-settle", "tomas", "settlements", "What does refund settled mean, and what do we do then?"),
+    ("rosa-holiday", "rosa", "seasonal", "Do the return rules change for the holidays?"),
+    ("rosa-season", "rosa", "seasonal", "What changes are coming this season?"),
+    ("ivy-defect", "ivy", "rules", "How do defective items work?"),
+    ("ivy-final", "ivy", "rules", "How do final sale items work?"),
+    ("ivy-gift", "ivy", "rules", "How do gift returns work?"),
+    ("ivy-kit", "ivy", "rules", "How do kit returns work?"),
+    ("ivy-incomplete", "ivy", "rules", "How do incomplete returns work?"),
+    ("ivy-exchange", "ivy", "exchanges", "How do exchanges work?"),
+    ("ivy-noorder", "ivy", "rules", "What if the customer gives no order number?"),
+    ("sam-test", "sam", "systems", "Are payments in test mode?"),
+    ("sam-idem", "sam", "systems", "How do idempotency keys work?"),
+    ("sam-dupes", "sam", "webhooks", "Can approval decisions or refund settlements arrive twice?"),
+    ("sam-channel", "sam", "systems", "Which channel do approvals use?"),
+    ("sam-503", "sam", "errors", "How long do 503 outages last?"),
 ]
+PERSON_ORDER = ["tomas", "rosa", "ivy", "sam"]
 
 PERSONA_HINTS = {"rosa": ("rosa", "customer operations"), "tomas": ("tom", "finance"),
                  "ivy": ("ivy", "support"), "sam": ("sam", "it")}
@@ -95,7 +58,11 @@ def _people(view: Any) -> list[dict[str, Any]]:
 def match_persona(people: list[dict[str, Any]], key: str) -> dict[str, Any] | None:
     name_hint, role_hint = PERSONA_HINTS[key]
     for p in people:
-        if name_hint in str(p.get("display_name") or p.get("name") or "").lower():
+        if str(p.get("id") or "").lower() == key:
+            return p
+    for p in people:  # first name, whole word (run 1 bug: "tom" matched "cusTOMer")
+        first = re.split(r"[\s\u00b7]+", str(p.get("display_name") or p.get("name") or "").lower())[0]
+        if first.startswith(name_hint):
             return p
     for p in people:
         if role_hint in str(p.get("role") or "").lower():
@@ -119,11 +86,17 @@ def plan_questions(order: dict[str, Any], people: list[dict[str, Any]],
                    halden: bool) -> list[dict[str, Any]]:
     plan: list[dict[str, Any]] = []
     if halden:
-        for qid, key, q in HALDEN_SCRIPT:
+        for key in PERSON_ORDER:
             p = match_persona(people, key)
-            if p:
-                plan.append({"question_id": qid, "persona_id": _pid(p),
-                             "persona": p.get("display_name"), "question": q})
+            if not p:
+                continue
+            for i, sq in enumerate(p.get("suggested_questions") or []):  # earned the most in run 1
+                plan.append({"question_id": f"{key}-s{i + 1}", "persona_id": _pid(p), "topic": "suggested",
+                             "persona": p.get("display_name"), "question": str(sq)})
+            for qid, k, topic, q in HALDEN_SCRIPT:
+                if k == key:
+                    plan.append({"question_id": qid, "persona_id": _pid(p), "topic": topic,
+                                 "persona": p.get("display_name"), "question": q})
     else:
         for p in people:
             sq = p.get("suggested_questions") or []
@@ -157,8 +130,16 @@ async def run(order: dict[str, Any], halden: bool) -> dict[str, Any]:
         people = _people(out["view"])
         asked = already_asked(order["order_id"])
         log = _log_path(order["order_id"])
+        seen: dict[str, list[str]] = {}       # persona -> answers so far
+        repeats: dict[str, int] = {}
+        dead_topics: set[tuple[str, str]] = set()
         for q in plan_questions(order, people, halden):
             if q["question_id"] in asked:
+                continue
+            pk = q["persona_id"]
+            if repeats.get(pk, 0) >= 2 or (pk, q.get("topic")) in dead_topics:
+                events.log("ask_skipped", order_id=order["order_id"], question_id=q["question_id"],
+                           reason="repeated answers from this person")
                 continue
             try:
                 res = await w.call("ask_person", {"persona_id": q["persona_id"],
@@ -167,6 +148,11 @@ async def run(order: dict[str, Any], halden: bool) -> dict[str, Any]:
                 ans, err = _answer_text(res), None
             except WorldError as e:
                 ans, err = None, e.message[:500]
+            norm = (ans or "").strip().lower()
+            if norm and norm in seen.get(pk, []):
+                repeats[pk] = repeats.get(pk, 0) + 1
+                dead_topics.add((pk, q.get("topic")))
+            seen.setdefault(pk, []).append(norm)
             rec = {**q, "answer": ans, "error": err, "ts": time.time()}
             out["qa"].append(rec)
             with log.open("a") as f:
