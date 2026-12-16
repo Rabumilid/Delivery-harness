@@ -15,7 +15,8 @@ def _h(body=BODY, secret=SECRET, t=None):
 
 
 def test_signature_ok():
-    assert verify_request(_h(), BODY, SECRET) == (True, "ok")
+    ok, why = verify_request(_h(), BODY, SECRET)
+    assert ok and why.startswith("ok: v1[0]")
 
 
 def test_bad_bearer():

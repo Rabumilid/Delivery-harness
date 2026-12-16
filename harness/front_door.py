@@ -230,9 +230,22 @@ def verify_request(headers: dict[str, str], body: bytes, secret: str,
     if abs(now - int(t)) > config.SIGNATURE_TOLERANCE_S:
         return False, "signature timestamp outside tolerance"
     expected = hmac.new(secret.encode(), t.encode() + b"." + body, hashlib.sha256).hexdigest()
-    if not any(hmac.compare_digest(expected, v) for v in v1s):
-        return False, "bad signature"
-    return True, "ok"
+    for i, v in enumerate(v1s):
+        if hmac.compare_digest(expected, v.lower()):
+            return True, f"ok: v1[{i}] of {len(v1s)} matched HMAC-SHA256(secret, t.body)"
+    return False, "bad signature"
+
+
+def signature_shape(headers: dict[str, str]) -> dict[str, Any]:
+    """Shape of the auth headers for the log: key names and lengths only, never values."""
+    sig = headers.get("x-simhours-signature", "")
+    keys = [p.strip().partition("=")[0] for p in sig.split(",") if p.strip()]
+    sig_headers = sorted(k for k in headers if "signature" in k or k.startswith("x-simhours"))
+    auth = headers.get("authorization", "")
+    return {"sig_keys": keys, "sig_headers": sig_headers,
+            "auth_scheme": auth.split(" ", 1)[0] if auth else None,
+            "v1_hex_len": [len(p.partition("=")[2]) for p in sig.split(",")
+                           if p.strip().startswith("v1=")]}
 
 
 def _summarize_rpc(body: bytes) -> dict[str, Any]:
@@ -283,7 +296,7 @@ class AuthAndLog:
         headers = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in scope["headers"]}
         ok, why = verify_request(headers, body, config.simhours_secret())
         events.log("inbound", method=scope["method"], path=scope["path"], auth=why,
-                   **_summarize_rpc(body))
+                   sig=signature_shape(headers), **_summarize_rpc(body))
         if not ok:
             return await _plain(send, 401, json.dumps({"error": why}).encode())
         try:
