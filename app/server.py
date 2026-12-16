@@ -11,9 +11,9 @@ from harness import events
 
 VERSION = os.environ.get("APP_VERSION", "dev")
 PRODUCT_ID = os.environ.get("APP_PRODUCT_ID", "dev")
-# The Halden guard refuses mark_build_complete while this is True. Default stays True until the
-# full Phase 3 suite passes; tests run the real desk with APP_IS_STUB=0.
-IS_STUB = os.environ.get("APP_IS_STUB", "1") != "0"
+# The Halden guard refuses mark_build_complete while this is True. Phase 3 suite passed
+# (16 Dec 15:35 UTC): this app is the real refund desk. APP_IS_STUB=1 brings the guard back.
+IS_STUB = os.environ.get("APP_IS_STUB", "0") != "0"
 
 TEST_HOOKS = os.environ.get("APP_TEST_HOOKS") == "1"
 

@@ -66,6 +66,12 @@ async def test_relay_health_and_calls(relay_and_door):
     r = await _replies(base, 1)
     assert time.monotonic() - t0 < 3
     assert r["replies"][0]["output"]["contract_version"] == "1"
+    for _ in range(30):  # the ack runs alongside the reply; it may land just after it
+        if "m1" in r["acks"]:
+            break
+        await asyncio.sleep(0.1)
+        async with httpx.AsyncClient() as h:
+            r = (await h.get(f"{base}/admin/replies")).json()
     assert "m1" in r["acks"]
     await asyncio.sleep(0.3)
     ev = [json.loads(x) for x in open(env["HARNESS_EVENTS"])]
