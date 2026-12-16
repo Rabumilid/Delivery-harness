@@ -33,6 +33,7 @@ def isolated_env(tmp_path, monkeypatch):
         "SIMHOURS_SECRET": SECRET,
         "APP_BASE_PORT": str(_free_port()),
         "HARNESS_NOTES_DIR": str(tmp_path / "notes"),
+        "HARNESS_CONVERSATIONS_DIR": str(tmp_path / "conversations"),
         "HARNESS_DOTENV": str(tmp_path / "no.env"),
         "ALLOW_HTTP_WORLD": "1",
         "SIMHOURS_RELAY_URL": "",

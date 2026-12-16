@@ -91,6 +91,14 @@ class WorldClient:
         self.tools = {t["name"]: t for t in out}
         return out
 
+    async def arg_names(self, tool: str) -> tuple[list[str], list[str]]:
+        """(required, all) argument names of a tool, from the world's own tools/list."""
+        if not self.tools:
+            await self.list_tools()
+        schema = (self.tools.get(tool) or {}).get("inputSchema") or {}
+        props = list((schema.get("properties") or {}).keys())
+        return list(schema.get("required") or []), props
+
     async def call(self, tool: str, args: dict[str, Any] | None = None, *,
                    deadline_s: float = 60.0, attempt_timeout_s: float = 30.0) -> Any:
         """Call a tool; retry transient failures until deadline_s with the SAME args

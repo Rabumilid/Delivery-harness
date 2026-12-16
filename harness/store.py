@@ -50,6 +50,11 @@ def connect() -> sqlite3.Connection:
     conn.execute("PRAGMA busy_timeout=30000")
     if str(path) not in _initialized:
         conn.executescript(SCHEMA)
+        for ddl in ("ALTER TABLE orders ADD COLUMN transport TEXT",):  # migrations
+            try:
+                conn.execute(ddl)
+            except sqlite3.OperationalError:
+                pass
         _initialized.add(str(path))
     return conn
 
@@ -91,10 +96,13 @@ def insert_order(o: dict[str, Any]) -> bool:
         if c.execute("SELECT 1 FROM orders WHERE order_id=?", (o["order_id"],)).fetchone():
             return False
         c.execute(
-            "INSERT INTO orders VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO orders (order_id, run_id, kind, product_id, client_name, request_text, "
+            "world_json, virtual_now, model_gateway_json, state, stage, note, release_json, "
+            "created, updated, transport) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (o["order_id"], o.get("run_id"), o.get("kind"), o.get("product_id"), o.get("client_name"),
              o.get("request_text"), json.dumps(o.get("world") or {}), o.get("virtual_now"),
-             json.dumps(o.get("model_gateway")), "queued", "accepted", "", None, now, now),
+             json.dumps(o.get("model_gateway")), "queued", "accepted", "", None, now, now,
+             o.get("transport")),
         )
         return True
 

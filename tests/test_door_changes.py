@@ -11,7 +11,7 @@ import pytest
 from harness.signed_client import call, signed_client
 from tests.conftest import SECRET
 
-UNREACHABLE = {"mcp_url": "http://127.0.0.1:1/mcp", "factory_token": "fact-secret-token-1",
+UNREACHABLE = {"mcp_url": "synthetic://unreachable", "factory_token": "fact-secret-token-1",
                "app_token": "app-secret-token-2", "expires_at": "2026-12-17T00:00:00Z"}
 
 
@@ -40,7 +40,7 @@ async def test_both_response_modes(front_door, door_env):
         await _wait_state(c, "m1")
         r = await call(c, "deliver", product_id="hrd-m1", request_id="d1", kind="ticket.created",
                        virtual_now="2026-11-20T09:00:00-05:00", payload={"ticket_id": "T1"})
-        assert r["served_by_version"] == "0.1.0" and r["request_id"] == "d1"
+        assert r["served_by_version"] == "1.0.0" and r["request_id"] == "d1"
     ev = [json.loads(line) for line in Path(door_env["HARNESS_EVENTS"]).read_text().splitlines()]
     assert any(e["kind"] == "front_door_start" and e["response_mode"] == door_env["RESPONSE_MODE"]
                for e in ev)
@@ -64,17 +64,28 @@ async def test_budget_defers_then_finishes_in_background(front_door, door_env):
         assert again == first  # the answer given never changes
     row = sqlite3.connect(door_env["HARNESS_DB"]).execute(
         "SELECT bg, final_json FROM deliveries WHERE request_id='slow1'").fetchone()
-    assert row[0] == 1 and json.loads(row[1])["served_by_version"] == "0.1.0"
+    assert row[0] == 1 and json.loads(row[1])["served_by_version"] == "1.0.0"
 
 
-async def test_guard_refuses_mark_build_complete_on_stub(front_door, door_env):
+async def test_guard_refuses_mark_build_complete_on_stub(front_door, door_env, fake_world):
     async with signed_client(front_door, SECRET) as c:
-        await call(c, "submit_order", **_order("g1", UNREACHABLE))
-        s = await _wait_state(c, "g1")
+        await call(c, "submit_order", **_order("g1", fake_world))  # a Halden Trail order
+        s = await _wait_state(c, "g1", timeout=90)
     assert s["state"] == "failed"
     assert "refusing mark_build_complete" in s["note"] and "stub" in s["note"]
     ev = Path(door_env["HARNESS_EVENTS"]).read_text()
     assert '"guard_refused"' in ev
+
+
+@pytest.mark.parametrize("door_env", [{"ALLOW_HTTP_WORLD": "1"}], indirect=True)
+async def test_discovery_failure_does_not_sink_the_build(front_door, door_env):
+    world = {**UNREACHABLE, "mcp_url": "http://127.0.0.1:1/mcp"}  # looks real, is not
+    async with signed_client(front_door, SECRET) as c:
+        await call(c, "submit_order", **_order("u1", world, client="Contract Check Co"))
+        s = await _wait_state(c, "u1", timeout=90)
+    ev = Path(door_env["HARNESS_EVENTS"]).read_text()
+    assert '"discovery_error"' in ev
+    assert s["stage"] in ("mark_build_complete", "error")  # got past discovery to the release
 
 
 async def test_payload_samples_and_world_snapshot(front_door, door_env, fake_world):
@@ -89,7 +100,7 @@ async def test_payload_samples_and_world_snapshot(front_door, door_env, fake_wor
     assert list((notes / "payload_samples" / "deliver.approval.decided").glob("*.json"))
     tools = json.loads((notes / "world_tools.json").read_text())
     assert {t["name"] for t in tools["factory_tools"]} >= {"view", "helpdesk_get_ticket"}
-    assert json.loads((notes / "view.json").read_text())["world"] == "fake"
+    assert json.loads((notes / "view.json").read_text())["people"]
     for f in notes.rglob("*.json"):
         text = f.read_text()
         assert "fact-secret-token-1" not in text and "app-secret-token-2" not in text, f

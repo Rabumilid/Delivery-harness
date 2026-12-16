@@ -96,3 +96,18 @@ Differences from the brief:
 - payments_refund is per line and irreversible; settles ~30 virtual min later.
 Open: the stub guard refuses mark_build_complete for non-Halden orders, but the
 factory-contract-check scenario expects mark_build_complete.
+
+## Order pipeline (14:30 UTC)
+- new_product: snapshot -> discovery (view, ask_person, policy_list/policy_read) -> start 1.0.0 ->
+  route -> mark_build_complete(release{product_id, version, commit_sha, repo_url?, notes}) -> live.
+  Over relay the release omits webhook_url/endpoints (guide); over HTTPS they are set only when
+  PUBLIC_URL is configured.
+- change: wait until the base build is live -> start next minor version as a new process ->
+  health -> atomic route switch (old process keeps serving in-flight work) -> report_change_live.
+- Discovery: Halden orders get 30 scripted questions (one topic each, <500 chars, all four people);
+  other clients ask each person's first suggested question. Q&A -> conversations/<order_id>.jsonl.
+  Discovery errors are logged and the build continues on documented defaults.
+- Argument names for world tools not fixed by the guide (policy_read) come from tools/list.
+- Guard (approved 14:05): Halden orders need the real app before mark_build_complete; other
+  clients may release the minimal app.
+- Synthetic (non-https) worlds: no world calls; the app is still started and routed.

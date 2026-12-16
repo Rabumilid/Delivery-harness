@@ -5,6 +5,7 @@ Run:  uv run uvicorn harness.front_door:app --host 127.0.0.1 --port 8700
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import hashlib
 import hmac
 import json
@@ -26,6 +27,9 @@ log = logging.getLogger("front_door")
 mcp = MCPServer(name=config.HARNESS_NAME, version=config.HARNESS_VERSION)
 
 _bg_tasks: set[asyncio.Task] = set()
+
+# which transport the current call came in on ("relay" is set by harness.relay)
+transport: contextvars.ContextVar[str] = contextvars.ContextVar("transport", default="https")
 
 def _spawn(coro) -> None:
     t = asyncio.get_running_loop().create_task(coro)
@@ -76,6 +80,7 @@ async def submit_order(
         "order_id": order_id, "run_id": run_id, "kind": kind, "product_id": pid,
         "client_name": client_name, "request_text": request_text, "world": world,
         "virtual_now": virtual_now, "model_gateway": model_gateway,
+        "transport": transport.get(),
     })
     if new:
         events.log("order_accepted", order_id=order_id, run_id=run_id, order_kind=kind,

@@ -18,6 +18,7 @@ VAR_DIR = Path(os.environ.get("HARNESS_VAR_DIR", ROOT / "var"))
 DB_PATH = Path(os.environ.get("HARNESS_DB", VAR_DIR / "harness.db"))
 EVENTS_PATH = Path(os.environ.get("HARNESS_EVENTS", ROOT / "events.jsonl"))
 NOTES_DIR = Path(os.environ.get("HARNESS_NOTES_DIR", ROOT / "notes"))
+CONVERSATIONS_DIR = Path(os.environ.get("HARNESS_CONVERSATIONS_DIR", ROOT / "conversations"))
 
 FRONT_DOOR_PORT = int(os.environ.get("FRONT_DOOR_PORT", "8700"))
 APP_BASE_PORT = int(os.environ.get("APP_BASE_PORT", "8710"))

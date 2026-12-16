@@ -90,6 +90,8 @@ async def handle(item: dict[str, Any]) -> tuple[dict[str, Any] | None, dict[str,
         extra = sorted(set(args) - set(params))
         if extra:
             events.log("relay_extra_args", tool=tool, extra=extra)
+        from harness import front_door
+        front_door.transport.set("relay")  # this task's context only
         try:
             return await fn(**{k: v for k, v in args.items() if k in params}), None
         except TypeError as e:

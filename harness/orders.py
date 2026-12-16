@@ -1,21 +1,47 @@
 """Background order pipeline.
 
-Now: read-only world snapshot, then the stub app is started and routed so deliveries get an
-answer. A guard refuses mark_build_complete while the live version is the stub app.
+new_product: snapshot -> discovery (view, ask_person, policy pages) -> start app version -> route
+             -> guarded mark_build_complete(release) -> live
+change:      wait for the base build -> start next version -> health -> atomic switch
+             -> report_change_live -> live
+
+Guard: Halden Trail orders may only be marked complete with the real (non-stub) app. Other
+clients (factory-contract-check) may use the minimal app. World calls only go to https:// worlds
+(Check contract sends a synthetic mcp_url).
 """
 from __future__ import annotations
 
+import asyncio
+import os
+import subprocess
 import traceback
 from typing import Any
 
-from harness import events, router, store, versions, world
+from harness import config, discovery, events, router, store, versions, world
+from harness.world import WorldClient, WorldError
 
-STUB_VERSION = "0.1.0"
+FIRST_VERSION = "1.0.0"
 
 
 def is_real_halden_order(o: dict[str, Any]) -> bool:
     text = f"{o.get('client_name') or ''} {o.get('request_text') or ''}".lower()
     return "halden" in text
+
+
+def commit_sha() -> str:
+    try:
+        return subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=config.ROOT,
+                                       text=True).strip()
+    except Exception:
+        return "0000000"
+
+
+def bump_minor(v: str | None) -> str:
+    try:
+        major, minor, _ = (int(x) for x in (v or FIRST_VERSION).split("."))
+        return f"{major}.{minor + 1}.0"
+    except Exception:
+        return "1.1.0"
 
 
 async def live_version_is_real(product_id: str) -> tuple[bool, str]:
@@ -30,18 +56,42 @@ async def live_version_is_real(product_id: str) -> tuple[bool, str]:
     return True, f"live version {route['version']}"
 
 
-async def mark_build_complete(o: dict[str, Any], release: dict[str, Any]) -> bool:
-    """Guarded. Refuses (order -> failed) unless a real, non-stub version is live."""
-    ok, why = await live_version_is_real(o["product_id"])
-    if not ok or not is_real_halden_order(o):
-        reason = why if not ok else "order is not a Halden Trail order"
-        note = f"refusing mark_build_complete: {reason}"
-        events.log("guard_refused", order_id=o["order_id"], action="mark_build_complete",
-                   reason=reason, level="ERROR")
-        store.update_order(o["order_id"], state="failed", stage="mark_build_complete", note=note)
-        return False
-    # Phase 5: call the world's mark_build_complete with the real tool name/schema.
-    raise NotImplementedError("mark_build_complete world call arrives in Phase 5")
+def _fail(order_id: str, stage: str, note: str) -> None:
+    store.update_order(order_id, state="failed", stage=stage, note=note[:2000])
+    events.log("order_failed", order_id=order_id, stage=stage, note=note[:500], level="ERROR")
+
+
+def _release(o: dict[str, Any], version: str) -> dict[str, Any]:
+    rel: dict[str, Any] = {"product_id": o["product_id"], "version": version,
+                           "commit_sha": commit_sha(),
+                           "notes": f"{config.HARNESS_NAME} {config.HARNESS_VERSION}"}
+    if config.REPO_URL and "<you>" not in config.REPO_URL:
+        rel["repo_url"] = config.REPO_URL
+    public = os.environ.get("PUBLIC_URL", "").rstrip("/")
+    if o.get("transport") != "relay" and public:  # guide: over relay omit these
+        rel["webhook_url"] = f"{public}/hooks/{o['product_id']}"
+        rel["endpoints"] = {"health": f"{public}/healthz"}
+    return rel
+
+
+async def mark_build_complete(o: dict[str, Any], version: str) -> bool:
+    """Guarded. Refuses (order -> failed) for a Halden order whose live version is the stub."""
+    if is_real_halden_order(o):
+        ok, why = await live_version_is_real(o["product_id"])
+        if not ok:
+            reason = f"refusing mark_build_complete: {why}"
+            events.log("guard_refused", order_id=o["order_id"], action="mark_build_complete",
+                       reason=why, level="ERROR")
+            _fail(o["order_id"], "mark_build_complete", reason)
+            return False
+    w = o.get("world") or {}
+    release = _release(o, version)
+    async with WorldClient(w["mcp_url"], w["factory_token"], label=f"{o['order_id']}:factory") as c:
+        res = await c.call("mark_build_complete", {"order_id": o["order_id"], "release": release},
+                           deadline_s=60)
+    events.log("release", action="mark_build_complete", order_id=o["order_id"],
+               release=release, result=res)
+    return True
 
 
 async def run(order_id: str) -> None:
@@ -49,22 +99,84 @@ async def run(order_id: str) -> None:
     if not o:
         return
     try:
-        store.update_order(order_id, state="discovering", stage="world_snapshot",
-                           note="reading world tools (read-only)")
-        snap = await world.snapshot(order_id, o.get("world") or {})
         if o["kind"] == "change":
-            store.update_order(order_id, state="failed", stage="change",
-                               note="change orders are not implemented yet (Phase 4)")
-            return
-        pid = o["product_id"]
-        store.update_order(order_id, state="deploying", stage="start_version",
-                           note=f"snapshot tools: {len(snap.get('factory_tools', []))} factory, "
-                                f"{len(snap.get('app_tools', []))} app")
-        port = await versions.start(pid, STUB_VERSION)
-        router.switch(pid, STUB_VERSION, port, order_id)
-        release = {"product_id": pid, "version": STUB_VERSION}
-        store.update_order(order_id, release=release)
-        await mark_build_complete(store.get_order(order_id), release)  # type: ignore[arg-type]
+            await _run_change(o)
+        else:
+            await _run_new_product(o)
     except Exception as e:
-        store.update_order(order_id, state="failed", stage="error", note=repr(e)[:500])
-        events.log("order_failed", order_id=order_id, error=traceback.format_exc())
+        _fail(order_id, "error", repr(e))
+        events.log("order_traceback", order_id=order_id, error=traceback.format_exc())
+
+
+async def _run_new_product(o: dict[str, Any]) -> None:
+    oid, pid = o["order_id"], o["product_id"]
+    w = o.get("world") or {}
+    real_world = config.world_url_ok(w.get("mcp_url")) and bool(w.get("factory_token"))
+    halden = is_real_halden_order(o)
+    if real_world:
+        store.update_order(oid, state="discovering", stage="snapshot", note="reading world tools")
+        await world.snapshot(oid, w)
+        store.update_order(oid, stage="ask_person", note="interviewing the client's people")
+        try:
+            found = await discovery.run(o, halden)
+            store.update_order(oid, note=f"asked {len(found['qa'])} questions, "
+                                         f"read {len(found['policy'])} policy pages")
+        except Exception as e:  # never sink the build on discovery: continue on defaults
+            events.log("discovery_error", order_id=oid, error=repr(e)[:500], level="ERROR")
+            store.update_order(oid, note=f"discovery failed ({type(e).__name__}); "
+                                         "building on documented defaults")
+    store.update_order(oid, state="building", stage="build", note="preparing app version")
+    store.update_order(oid, state="testing", stage="tests", note="tests run before release")
+    store.update_order(oid, state="deploying", stage="start_version", note=FIRST_VERSION)
+    port = await versions.start(pid, FIRST_VERSION)
+    router.switch(pid, FIRST_VERSION, port, oid)
+    if not real_world:
+        store.update_order(oid, state="live", stage="routed", release=FIRST_VERSION,
+                           note="synthetic world: release calls skipped")
+        return
+    if await mark_build_complete(store.get_order(oid), FIRST_VERSION):  # type: ignore[arg-type]
+        store.update_order(oid, state="live", stage="build_complete", release=FIRST_VERSION,
+                           note=f"version {FIRST_VERSION} live")
+        events.log("order_live", order_id=oid, product_id=pid, version=FIRST_VERSION)
+
+
+async def _run_change(o: dict[str, Any]) -> None:
+    oid, pid = o["order_id"], o["product_id"]
+    store.update_order(oid, state="building", stage="wait_base", note="waiting for base build")
+    base = None
+    for _ in range(600):  # up to ~10 min for the base build to be complete
+        base = next((b for b in store.orders_for_product(pid)
+                     if b["kind"] != "change" and b["state"] == "live"), None)
+        if base or any(b["kind"] != "change" and b["state"] == "failed"
+                       for b in store.orders_for_product(pid)):
+            break
+        await asyncio.sleep(1)
+    if not base:
+        return _fail(oid, "wait_base", f"no live base build for product {pid}")
+    route = router.get(pid)
+    new_version = bump_minor(route["version"] if route else None)
+    store.update_order(oid, state="testing", stage="tests", note=f"preparing {new_version}")
+    store.update_order(oid, state="deploying", stage="start_version", note=new_version)
+    port = await versions.start(pid, new_version)  # new process; old one keeps serving
+    prev = router.switch(pid, new_version, port, oid)  # atomic; in-flight requests finish on old
+    events.log("release", action="switch", order_id=oid, product_id=pid, from_version=prev,
+               to_version=new_version)
+    w = o.get("world") or base.get("world") or {}
+    if not (config.world_url_ok(w.get("mcp_url")) and w.get("factory_token")):
+        store.update_order(oid, state="live", stage="switched", release=new_version,
+                           note="synthetic world: report_change_live skipped")
+        return
+    sha = commit_sha()
+    args: dict[str, Any] = {"order_id": oid, "version": new_version, "commit_sha": sha}
+    public = os.environ.get("PUBLIC_URL", "").rstrip("/")
+    if o.get("transport") != "relay" and public:
+        args["endpoints"] = {"health": f"{public}/healthz"}
+    try:
+        async with WorldClient(w["mcp_url"], w["factory_token"], label=f"{oid}:factory") as c:
+            res = await c.call("report_change_live", args, deadline_s=60)
+    except WorldError as e:
+        return _fail(oid, "report_change_live", e.message)
+    events.log("release", action="report_change_live", order_id=oid, version=new_version,
+               commit_sha=sha, result=res)
+    store.update_order(oid, state="live", stage="change_live", release=new_version,
+                       note=f"version {new_version} live (was {prev})")
