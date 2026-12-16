@@ -75,12 +75,13 @@ class WorldClient:
             raise
 
     async def _close(self) -> None:
-        if self._stack:
+        stack, self._stack, self._client = self._stack, None, None
+        if stack:
             try:
-                await self._stack.aclose()
+                async with asyncio.timeout(5):  # a stuck teardown must never hang the caller
+                    await stack.aclose()
             except Exception:
-                pass
-        self._stack = self._client = None
+                events.log("world_close_slow", world=self.label)
 
     async def list_tools(self, deadline_s: float = 30.0) -> list[dict[str, Any]]:
         async def op():

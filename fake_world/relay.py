@@ -21,14 +21,28 @@ REPLIES: list[dict[str, Any]] = []
 SENT: list[dict[str, Any]] = []
 
 
+MAX_POLLS = int(os.environ.get("FAKE_MAX_POLLS", "4"))
+_open_polls = 0
+REFUSED = [0]
+
+
 @mcp.tool()
 async def endpoint_inbox_next(wait_s: int = 20) -> dict[str, Any]:
     """Wait for the next inbox item."""
-    for _ in range(int(min(max(wait_s, 0), 25) * 10)):
-        if QUEUE:
-            return {"item": QUEUE.pop(0)}
-        await asyncio.sleep(0.1)
-    return {"item": None}
+    global _open_polls
+    if _open_polls >= MAX_POLLS:
+        REFUSED[0] += 1
+        raise ValueError(json.dumps({"error": {"code": "relay_too_many_polls",
+                                               "message": "at most N long-polls at once"}}))
+    _open_polls += 1
+    try:
+        for _ in range(int(min(max(wait_s, 0), 25) * 10)):
+            if QUEUE:
+                return {"item": QUEUE.pop(0)}
+            await asyncio.sleep(0.1)
+        return {"item": None}
+    finally:
+        _open_polls -= 1
 
 
 @mcp.tool()
@@ -72,7 +86,8 @@ async def app(scope, receive, send):
             QUEUE.append(json.loads(body))
             out = b'{"ok":true}'
         else:
-            out = json.dumps({"replies": REPLIES, "acks": ACKS, "sent": SENT}).encode()
+            out = json.dumps({"replies": REPLIES, "acks": ACKS, "sent": SENT,
+                              "refused": REFUSED[0]}).encode()
         await send({"type": "http.response.start", "status": 200,
                     "headers": [(b"content-type", b"application/json")]})
         return await send({"type": "http.response.body", "body": out})

@@ -13,8 +13,8 @@ KEY = "swrelay.v1.fake-key"
 
 
 @pytest.fixture
-def relay_and_door(isolated_env):
-    renv = {**isolated_env, "FAKE_RELAY_KEY": KEY}
+def relay_and_door(isolated_env, request):
+    renv = {**isolated_env, "FAKE_RELAY_KEY": KEY, **(getattr(request, "param", None) or {})}
     rproc, rport = _serve("fake_world.relay:app", renv, "/admin/replies")
     env = {**isolated_env, "SIMHOURS_RELAY_URL": f"http://127.0.0.1:{rport}/mcp",
            "SIMHOURS_RELAY_KEY": KEY, "SIMHOURS_SECRET": ""}
@@ -129,3 +129,18 @@ async def test_relay_webhook_dedup(relay_and_door):
     assert '"duplicate": true' in outs[0] or '"duplicate": true' in outs[1]
     n = sqlite3.connect(env["HARNESS_DB"]).execute("SELECT count(*) FROM world_events").fetchone()
     assert n == (1,)
+
+
+@pytest.mark.parametrize("relay_and_door", [{"FAKE_MAX_POLLS": "1"}], indirect=True)
+async def test_pollers_survive_too_many_polls(relay_and_door):
+    base, env = relay_and_door
+    await asyncio.sleep(12)  # pollers collide on the 1-poll limit and keep retrying
+    for i in range(4):
+        t0 = time.monotonic()
+        await _enqueue(base, {"message_id": f"p{i}", "kind": "health", "tool": "describe",
+                              "args": {}})
+        r = await _replies(base, i + 1, timeout=15)
+        assert time.monotonic() - t0 < 10
+    assert r["refused"] > 0
+    ev = open(env["HARNESS_EVENTS"]).read()
+    assert '"relay_poll_refused"' in ev

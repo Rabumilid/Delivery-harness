@@ -5,7 +5,14 @@ import sys
 import time
 from pathlib import Path
 
-import pytest
+# Tests must never see the real .env (secrets, relay key): set before any harness import, and
+# blank every real Sim Hours setting so test servers cannot reach the real relay or world.
+os.environ["HARNESS_DOTENV"] = "/nonexistent/.env"
+for _k in ("SIMHOURS_SECRET", "SIMHOURS_SIGNING_SECRET", "SIMHOURS_RELAY_URL",
+           "SIMHOURS_RELAY_KEY", "ANTHROPIC_API_KEY"):
+    os.environ.pop(_k, None)
+
+import pytest  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 SECRET = "whsec_" + __import__("base64").b64encode(b"test-signing-key-32-bytes-long!!").decode()
@@ -28,6 +35,8 @@ def isolated_env(tmp_path, monkeypatch):
         "HARNESS_NOTES_DIR": str(tmp_path / "notes"),
         "HARNESS_DOTENV": str(tmp_path / "no.env"),
         "ALLOW_HTTP_WORLD": "1",
+        "SIMHOURS_RELAY_URL": "",
+        "SIMHOURS_RELAY_KEY": "",
     }
     for k, v in env.items():
         monkeypatch.setenv(k, v)

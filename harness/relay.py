@@ -17,8 +17,8 @@ from typing import Any
 from harness import config, events, samples, store, webhooks
 from harness.world import WorldClient, WorldError
 
-POLLERS = 2           # guide: max 4 concurrent polls; 2 + 2 old ones during a restart = 4
-WAIT_S = 20           # guide: 0-25
+POLLERS = 3           # guide: max 4 concurrent polls (extra ones get relay_too_many_polls)
+WAIT_S = 8            # guide: 0-25; short polls, staggered, so an item never waits long
 MAX_OUTPUT = 60_000   # guide: output <= 64 KiB
 
 _tasks: set[asyncio.Task] = set()
@@ -123,6 +123,8 @@ async def _process_with(w: WorldClient, item: dict[str, Any]) -> None:
     mid = str(item.get("message_id"))
     t0 = time.monotonic()
     ack = asyncio.get_running_loop().create_task(_ack(w, mid))  # in parallel with the work
+    _tasks.add(ack)
+    ack.add_done_callback(_tasks.discard)
     try:
         samples.save_raw(f"relay.{item.get('kind')}", item)
     except Exception:
@@ -148,7 +150,7 @@ async def _process_with(w: WorldClient, item: dict[str, Any]) -> None:
             store.finish_message(key, 200, reply)
         else:
             store.drop_message(key)
-    await ack
+    # do not wait for the ack (it can take seconds): reply as soon as the output is ready
     try:
         r = await w.call("endpoint_reply", {"message_id": mid, **reply}, deadline_s=20)
     except WorldError as e:
@@ -162,6 +164,7 @@ async def _process_with(w: WorldClient, item: dict[str, Any]) -> None:
 
 
 async def _poller(n: int, url: str, key: str) -> None:
+    await asyncio.sleep(n * WAIT_S / POLLERS)  # stagger so polls overlap and restart often
     backoff = 1.0
     while True:
         try:
@@ -169,8 +172,17 @@ async def _poller(n: int, url: str, key: str) -> None:
                     WorldClient(url, key, label=f"relay{n}-reply") as rw:
                 await rw.list_tools(deadline_s=20)  # warm the reply connection up front
                 while True:
-                    res = await w.call("endpoint_inbox_next", {"wait_s": WAIT_S},
-                                       deadline_s=WAIT_S + 30, attempt_timeout_s=WAIT_S + 15)
+                    try:
+                        res = await w.call("endpoint_inbox_next", {"wait_s": WAIT_S},
+                                           deadline_s=WAIT_S + 30, attempt_timeout_s=WAIT_S + 15)
+                    except WorldError as e:
+                        if e.retryable:
+                            raise  # transport trouble: reconnect
+                        # a relay answer such as relay_too_many_polls: same connection, retry
+                        _status["errors"] += 1
+                        events.log("relay_poll_refused", poller=n, error=e.message[:300])
+                        await asyncio.sleep(2 + n)
+                        continue
                     _status.update(connected=True, last_poll=time.time())
                     backoff = 1.0
                     item = (res or {}).get("item") if isinstance(res, dict) else None
@@ -180,7 +192,7 @@ async def _poller(n: int, url: str, key: str) -> None:
         except asyncio.CancelledError:
             raise
         except Exception as e:
-            _status.update(connected=False, errors=_status["errors"] + 1)
+            _status.update(errors=_status["errors"] + 1)
             events.log("relay_poller_error", poller=n, error=repr(e)[:500])
             await asyncio.sleep(backoff)
             backoff = min(backoff * 2, 30)
