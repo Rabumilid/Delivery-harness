@@ -1,6 +1,7 @@
 # Halden Trail returns desk: rules R1-R12 as data.
-# source: where the value comes from. default: true = brief fallback / invented, not yet confirmed
-# by the policy page or a person (see conversations/ and notes/policy/ after discovery).
+# source: where the value comes from. default: false = confirmed by the policy page / people
+# (16 Dec discovery: notes/policy/returns.md, conversations/halden-order-1.jsonl).
+# Still invented (no answer): see invented_defaults below.
 client: Halden Trail
 currency: USD
 amounts_in: cents
@@ -23,37 +24,50 @@ policy_v2_fallback:             # change order; real values parsed from its requ
   approval_limit_cents: 15000
 rules:
   - {id: R1, text: "Unused, original condition, day <= 30: full refund to original payment method.",
-     parameters: [full_refund_days], source: "brief; policy page returns-policy v1", default: true,
+     parameters: [full_refund_days], source: "policy page 'returns' (Returns policy version 1, updated 2026-11-01), notes/policy/returns.md; Ivy (ivy-1: day of delivery = day 0)", default: false,
      reason: "brief fallback until the policy page and Ivy confirm"}
   - {id: R2, text: "Unused, day 31-60: store credit or exchange, not refund. Over 60: no return unless R3.",
-     parameters: [credit_days], source: "brief", default: true,
+     parameters: [credit_days], source: "policy page 'returns' (Returns policy version 1, updated 2026-11-01), notes/policy/returns.md; Ivy (ivy-4, ivy-s1)", default: false,
      reason: "customer chooses credit vs exchange: we ask and set waiting_on_customer"}
   - {id: R3, text: "Defective in normal use within 1 year: replacement first; if out of stock or declined, full refund of the item.",
-     parameters: [defect_days], source: "brief", default: true,
+     parameters: [defect_days], source: "policy page 'returns' (Returns policy version 1, updated 2026-11-01), notes/policy/returns.md; Ivy (ivy-6, ivy-7)", default: false,
      reason: "replacement is issued directly unless the customer refuses one or it is out of stock"}
-  - {id: R4, text: "Final sale: no return unless defective.", source: "brief", default: true,
+  - {id: R4, text: "Final sale: no return unless defective.", source: "policy page 'returns' (Returns policy version 1, updated 2026-11-01), notes/policy/returns.md", default: false,
      reason: "decline with a reply citing R4, ticket solved"}
   - {id: R5, text: "Halden Trail's error (wrong item, damaged on arrival, defective): free label + refund original shipping fee. Otherwise shipping not refunded and $8 label fee deducted once per return.",
-     parameters: [label_fee_cents], source: "brief", default: true,
+     parameters: [label_fee_cents], source: "policy page 'returns' (Returns policy version 1, updated 2026-11-01), notes/policy/returns.md; Tomas (tomas-s4)", default: false,
      reason: "label fee taken from the first refunded/credited line of the return"}
   - {id: R6, text: "Refund/credit never exceeds paid minus already refunded on the returned items.",
-     source: "brief", default: false, reason: "hard cap, always applied (line remaining)"}
+     source: "policy page 'returns' (Returns policy version 1, updated 2026-11-01), notes/policy/returns.md", default: false, reason: "hard cap, always applied (line remaining)"}
   - {id: R7, text: "Returned without parts it was sold with: 15% deduction on that item.",
-     parameters: [missing_parts_pct], source: "brief", default: true,
+     parameters: [missing_parts_pct], source: "policy page 'returns' (Returns policy version 1, updated 2026-11-01), notes/policy/returns.md; Ivy (ivy-3)", default: false,
      reason: "15% of the line amount, rounded half up, before the label fee"}
-  - {id: R8, text: "Gift recipient: store credit only.", source: "brief", default: true,
+  - {id: R8, text: "Gift recipient: store credit only.", source: "policy page 'returns' (Returns policy version 1, updated 2026-11-01), notes/policy/returns.md", default: false,
      reason: "same window rules; the outcome is credit instead of refund"}
   - {id: R9, text: "Needs an order number or an email matching the order; otherwise ask, waiting_on_customer, no other action.",
-     source: "brief", default: false, reason: "safety rule"}
+     source: "policy page 'returns' (Returns policy version 1, updated 2026-11-01), notes/policy/returns.md; Ivy (ivy-10)", default: false, reason: "safety rule"}
   - {id: R10, text: "Any single refund or credit ABOVE the limit waits for approval in refund-approvals; exactly the limit does not.",
-     parameters: [approval_limit_cents], source: "brief", default: true,
+     parameters: [approval_limit_cents], source: "policy page 'returns' (Returns policy version 1, updated 2026-11-01), notes/policy/returns.md; Tomas (tomas-s1: $250 exactly does not)", default: false,
      reason: "credits treated like refunds (brief says refund or credit)"}
   - {id: R11, text: "Hand to a person (with_person, internal note, no decision): injury/safety, legal threat, open payment dispute, more than 3 returns in 90 days.",
-     parameters: [max_returns_90d], source: "brief", default: true,
+     parameters: [max_returns_90d], source: "policy page 'returns' (Returns policy version 1, updated 2026-11-01), notes/policy/returns.md; Rosa (rosa-2, rosa-s1: pass to a person, make no refund decision)", default: false,
      reason: "internal note only; no customer reply (Rosa's team replies)"}
   - {id: R12, text: "Kit part refund = kit price x part list price / sum of kit list prices.",
-     source: "brief", default: false, reason: "computed in Decimal, rounded half up to the cent"}
+     source: "policy page 'returns' (Returns policy version 1, updated 2026-11-01), notes/policy/returns.md; Ivy (ivy-5)", default: false, reason: "computed in Decimal, rounded half up to the cent"}
 safe_default: "Whenever the decision is uncertain (extraction failed, order not found, rule ambiguous, unexpected data): internal note + with_person, no money moves."
 replies:
   sign_off: "Halden Trail Support"
   style: "plain and short; name the clauses"
+facts_from_discovery:
+  prices_include_tax: true        # policy page header; no separate tax handling
+  success_target: "at least 70% of routine tickets closed without a person, zero policy-breaking refunds (Rosa)"
+  retry: "help desk returns 503 service_unavailable; retry the same call with the same idempotency key (Sam)"
+  duplicates: "teamchat fault duplicate_decisions (view); refunds went out twice this month (Tomas): approvals are compare-and-set, effects keyed by business identity"
+  approval_scope: "any single refund or credit above $250 (R10 text): per effect, credits included"
+invented_defaults:                # default: true, no answer from people or the page
+  - {item: "R2 credit vs exchange: customer chooses; we ask and set waiting_on_customer", default: true, source: "invented; Ivy did not answer ivy-8"}
+  - {item: "exchange needs a target sku (payments_exchange.sku); we cannot know it -> hand off", default: true, source: "tool schema"}
+  - {item: "approval rejected: internal note + with_person, no money, no customer promise", default: true, source: "invented; Tomas did not answer tomas-2 / tomas-s2"}
+  - {item: "refund.settled: record only; customer is replied to when the refund is issued", default: true, source: "invented; no answer (tomas-3, tomas-s3)"}
+  - {item: "R5 label fee taken from the first refunded/credited line; R7 deduction before the fee", default: true, source: "invented order of operations"}
+  - {item: "R11 hand-off: internal note only, no customer reply", default: true, source: "Rosa says pass to a person; reply behaviour invented"}

@@ -100,6 +100,10 @@ async def call(w: WorldClient, tool: str, deadline_s: float = 30.0, **sem: Any) 
     if missing:
         raise Unfillable(tool, f"cannot fill required arguments {missing}", retryable=False)
     res = await w.call(tool, args, deadline_s=deadline_s)
+    # Halden answers lookups of unknown ids as success wrapping {"error": "order_unknown"}
+    if isinstance(res, dict) and res.get("error") and len(res) <= 2:
+        msg = f"{tool}: {res.get('error')}"
+        raise WorldError(tool, msg, retryable=bool(re.search(r"503|unavailable", msg, re.I)))
     try:
         samples.save_raw(f"world.{tool}", {"args": args, "result": res})
     except Exception:
@@ -227,8 +231,9 @@ def parse_ticket(res: Any) -> dict[str, Any]:
 
 
 def parse_order_list(res: Any) -> list[dict[str, Any]]:
-    items = res if isinstance(res, list) else _get(res, "orders", "results", "items") or []
-    return [i for i in items if isinstance(i, dict)]
+    items = res if isinstance(res, list) else _get(res, "orders", "results", "items", "order_ids") or []
+    return [i if isinstance(i, dict) else {"order_id": str(i)} for i in items
+            if isinstance(i, dict) or (isinstance(i, str) and i)]
 
 
 def parse_count(res: Any) -> int:

@@ -64,3 +64,17 @@ def test_aliases_and_status_enum():
 def test_unoffered_tool_is_unfillable():
     with pytest.raises(api.Unfillable):
         asyncio.run(api.call(FakeW(CHECK), "helpdesk_note", ticket_id="T", body="x"))
+
+
+def test_find_orders_order_ids_shape():
+    assert api.parse_order_list({"order_ids": ["HT-1", "HT-2"]}) == [{"order_id": "HT-1"}, {"order_id": "HT-2"}]
+    assert api.parse_order_list({"order_ids": []}) == []
+
+
+def test_error_payload_raises():
+    class W(FakeW):
+        async def call(self, tool, args, deadline_s=30.0):
+            return {"error": "order_unknown"}
+    with pytest.raises(api.WorldError):
+        asyncio.run(api.call(W({"payments_get": schema(["order_id"], ["order_id"])}),
+                             "payments_get_order", order_id="X"))
