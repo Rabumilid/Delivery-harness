@@ -178,3 +178,13 @@ def test_change_holiday_window_45_days():
     late = datetime(2027, 1, 1, 9, 0, tzinfo=ET)       # day 42: v2 refund, v1 credit offer
     assert eff(run("Unused tent, refund.", o, policy=V2, now=late), "refund")
     assert not eff(run("Unused tent, refund.", o, policy=V1, now=late), "refund")
+
+
+def test_live_TK109_kit_pan_only_R12():
+    lines = [Line("L1", "Cook kit", 12000, 14000,
+                  kit_parts=[KitPart("pot", "Pot", 8000), KitPart("pan", "Pan", 6000)])]
+    text = "I'm sending back the pan from the cook kit (HO-109), never used. Keeping the pot."
+    p = run(text, order(12000, 12, lines=lines))
+    # 12000 * 6000 / 14000 = 5142.857 -> 5143, minus $8 label = 4343
+    assert [e.params["amount"] for e in eff(p, "refund")] == [4343]
+    assert "R12" in p.clauses

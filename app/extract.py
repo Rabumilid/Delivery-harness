@@ -57,7 +57,9 @@ USED = [r"\bworn\b", r"\bwore (it|them)\b", r"\bused (it|them) (a few|several|ma
 UNUSED = [r"\bunused\b", r"never (been )?(used|worn|opened)", r"\bunopened\b", r"tags? (still )?(on|attached)",
           r"still in (the )?(original )?(box|packaging)", r"(didn'?t|did not|doesn'?t|does not) fit",
           r"too (small|big|large|tight|loose|short|long)", r"changed my mind", r"\bnot needed\b",
-          r"no longer need", r"original (condition|packaging)", r"brand new", r"\bnew condition"]
+          r"no longer need", r"original (condition|packaging)", r"brand new", r"\bnew condition",
+          r"(don'?t|do not) like (the )?(colou?r|style|look|fit)", r"not my (style|colou?r|taste)",
+          r"never opened", r"wrong size"]
 MISSING = [r"\bmissing\b", r"without the ", r"lost the ", r"(don'?t|do not) have the ", r"threw away the ",
            r"can'?t find the ", r"no longer have the "]
 GIFT = [r"\b(was|were) (a )?gift", r"received (it |this )?as a (gift|present)", r"\bgift receipt",

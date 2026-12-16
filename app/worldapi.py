@@ -169,12 +169,15 @@ def parse_order(res: Any) -> Order:
     if not isinstance(o, dict):
         raise ValueError("order: not an object")
     raw_lines = _get(o, "lines", "items", "line_items") or []
+    if isinstance(raw_lines, dict):  # Halden: {"L1": {...}, "L2": {...}}
+        raw_lines = [dict(v, line_id=v.get("line_id") or k) if isinstance(v, dict) else v
+                     for k, v in raw_lines.items()]
     lines: list[Line] = []
     shipping_fee, shipping_line = cents(_get(o, "shipping_fee", "shipping") or 0, "shipping_fee"), None
     for r in raw_lines:
         lid = str(_get(r, "line_id", "id") or "")
         kind = str(_get(r, "type", "kind") or "").lower()
-        if kind == "shipping":
+        if kind == "shipping" or str(_get(r, "sku") or "").lower() == "shipping" or lid.upper() == "SHIP":
             shipping_line, shipping_fee = lid, cents(_get(r, "paid", "amount"), "shipping paid")
             continue
         parts = [KitPart(str(_get(p, "part_id", "sku", "id", "name") or ""),
@@ -188,7 +191,8 @@ def parse_order(res: Any) -> Order:
             paid=cents(_get(r, "paid", "amount_paid", "price_paid", "paid_cents"), "line paid"),
             list_price=cents(_get(r, "list_price") or 0, "line list_price"),
             final_sale=bool(_get(r, "final_sale") or False),
-            refunded=cents(_get(r, "refunded") or 0, "line refunded"),
+            refunded=cents(_get(r, "refunded") or 0, "line refunded") +
+            cents(_get(r, "credited") or 0, "line credited"),
             remaining=cents(rem, "line remaining") if rem is not None else None,
             kit_parts=parts, sku=str(_get(r, "sku") or "")))
     if not lines or any(not ln.line_id for ln in lines):

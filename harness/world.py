@@ -155,6 +155,9 @@ def unwrap_envelope(tool: str, payload: Any) -> Any:
     if not (isinstance(payload, dict) and "ok" in payload and ("data" in payload or "error" in payload)
             and set(payload) <= {"ok", "data", "error", "grade"}):
         return payload
+    if payload.get("grade"):
+        events.log("world_grade", tool=tool, grade=payload["grade"])
+        (config.NOTES_DIR / "last_grade.json").write_text(json.dumps(payload["grade"], indent=2))
     if payload.get("ok") is False:
         text = json.dumps(payload, default=str)
         raise WorldError(tool, text[:1000], retryable=bool(_TRANSIENT_TEXT.search(text)))

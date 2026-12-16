@@ -5,6 +5,8 @@ the end of each line's computation. Uncertain -> hand to a person, no money move
 """
 from __future__ import annotations
 
+import re
+
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal
@@ -130,20 +132,39 @@ def _words(s: str) -> set[str]:
     return {w for w in "".join(c.lower() if c.isalnum() else " " for c in s).split() if len(w) >= 4}
 
 
+def _words3(s: str) -> set[str]:
+    return {w for w in "".join(c.lower() if c.isalnum() else " " for c in s).split() if len(w) >= 3}
+
+
+KEEP = ("keep", "keeping", "kept", "only the", "just the")
+
+
 def match_lines(order: Order, text: str) -> tuple[list[Line], dict[str, KitPart]]:
-    """Lines the customer is returning, plus kit parts named alone. Empty = cannot tell."""
-    tw = _words(text)
+    """Lines the customer is returning, plus kit parts named alone. Empty = cannot tell.
+    Kit lines: exactly one part named (short names like 'pan' count) -> that part only (R12).
+    Several parts named while keeping something -> cannot tell (hand off)."""
+    tw, tw3 = _words(text), _words3(text)
+    low = text.lower()
+    keeping = any(k in low for k in KEEP)
     hits: list[Line] = []
     parts: dict[str, KitPart] = {}
     for ln in order.lines:
-        name_hit = bool(_words(ln.name) & tw) or (ln.sku and ln.sku.lower() in text.lower())
-        part_hits = [p for p in ln.kit_parts if _words(p.name) & tw and not (_words(p.name) <= _words(ln.name))]
-        if len(part_hits) == 1 and not (_words(ln.name) - _words(part_hits[0].name)) & tw:
+        name_hit = bool(_words(ln.name) & tw) or (ln.sku and ln.sku.lower() in low)
+        part_hits = [p for p in ln.kit_parts if _words3(p.name) & tw3]
+        kept_words = set()
+        for m in re.finditer(r"\b(?:keep|keeping|kept|hold(?:ing)? on to)\b([^.;!?]{0,40})", low):
+            kept_words |= _words3(m.group(1))
+        kept = [p for p in part_hits if _words3(p.name) & kept_words]
+        if kept and len(part_hits) > len(kept):
+            part_hits = [p for p in part_hits if p not in kept]
+        if ln.kit_parts and len(part_hits) == 1 and (keeping or len(ln.kit_parts) > 1):
             hits.append(ln)
             parts[ln.line_id] = part_hits[0]
-        elif name_hit:
+        elif ln.kit_parts and keeping and (name_hit or part_hits):
+            return [], {}  # partial kit return we cannot map to one part
+        elif name_hit or part_hits:
             hits.append(ln)
-    if not hits and len(order.lines) == 1:
+    if not hits and len(order.lines) == 1 and not (order.lines[0].kit_parts and keeping):
         hits = list(order.lines)
     return hits, parts
 
