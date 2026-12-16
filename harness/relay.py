@@ -1,0 +1,187 @@
+"""Relay transport: connect OUT to Sim Hours and serve the Factory contract from its inbox.
+
+Loop per poller: endpoint_inbox_next(wait_s=20) -> endpoint_inbox_ack -> handle -> endpoint_reply.
+Item kinds: call (one of our 4 tools), health, probe, webhook (world -> app events).
+A message_id seen before gets its first output again (never acted on twice).
+Runs inside the front door process (same tool handlers, same store), started at startup when
+SIMHOURS_RELAY_URL and SIMHOURS_RELAY_KEY are set.
+"""
+from __future__ import annotations
+
+import asyncio
+import inspect
+import json
+import time
+from typing import Any
+
+from harness import config, events, samples, store, webhooks
+from harness.world import WorldClient, WorldError
+
+POLLERS = 3           # guide: max 4 concurrent polls
+WAIT_S = 20           # guide: 0-25
+MAX_OUTPUT = 60_000   # guide: output <= 64 KiB
+
+_tasks: set[asyncio.Task] = set()
+_status: dict[str, Any] = {"connected": False, "last_poll": None, "items": 0, "errors": 0}
+
+
+def status() -> dict[str, Any]:
+    return dict(_status)
+
+
+def _spawn(coro) -> None:
+    t = asyncio.get_running_loop().create_task(coro)
+    _tasks.add(t)
+    t.add_done_callback(_tasks.discard)
+
+
+def _tools() -> dict[str, Any]:
+    from harness import front_door
+    return {"describe": front_door.describe, "submit_order": front_door.submit_order,
+            "order_status": front_door.order_status, "deliver": front_door.deliver}
+
+
+def _first(d: dict[str, Any], *keys: str) -> Any:
+    for k in keys:
+        if isinstance(d, dict) and d.get(k) is not None:
+            return d[k]
+    return None
+
+
+def call_parts(item: dict[str, Any]) -> tuple[str | None, dict[str, Any]]:
+    """Tool name and arguments of a `call` item, whatever the nesting."""
+    inner = _first(item, "call", "request", "params", "body", "payload") or {}
+    if isinstance(inner, dict) and isinstance(inner.get("params"), dict):  # JSON-RPC shaped
+        inner = inner["params"]
+    tool = _first(item, "tool", "name", "tool_name") or _first(inner, "tool", "name", "tool_name")
+    args = _first(item, "arguments", "args", "input") or _first(inner, "arguments", "args", "input")
+    return tool, (args if isinstance(args, dict) else {})
+
+
+def webhook_envelope(item: dict[str, Any]) -> tuple[dict[str, Any] | None, str | None]:
+    """The {"type","timestamp","data"} envelope of a webhook item, and its webhook id."""
+    for cand in (item, *(item.get(k) for k in ("webhook", "body", "payload", "event", "envelope")
+                         if isinstance(item.get(k), dict))):
+        if isinstance(cand, dict) and "type" in cand and "data" in cand:
+            wid = _first(item, "webhook_id") or _first(cand, "webhook_id", "id")
+            headers = item.get("headers") or {}
+            if isinstance(headers, dict):
+                wid = wid or headers.get("webhook-id")
+            return cand, wid
+        if isinstance(cand, dict) and isinstance(cand.get("body"), str):
+            env = webhooks.parse_body(cand["body"].encode())
+            if env and "type" in env:
+                return env, _first(item, "webhook_id", "message_id")
+    return None, None
+
+
+async def handle(item: dict[str, Any]) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    """Returns (output, error)."""
+    kind = item.get("kind")
+    tools = _tools()
+    if kind in ("health", "probe"):
+        return await tools["describe"](), None
+    if kind == "call":
+        tool, args = call_parts(item)
+        fn = tools.get(tool or "")
+        if fn is None:
+            return None, {"code": "unknown_tool", "message": f"no tool {tool!r}"}
+        params = inspect.signature(fn).parameters
+        extra = sorted(set(args) - set(params))
+        if extra:
+            events.log("relay_extra_args", tool=tool, extra=extra)
+        try:
+            return await fn(**{k: v for k, v in args.items() if k in params}), None
+        except TypeError as e:
+            return None, {"code": "invalid_arguments", "message": str(e)[:500]}
+    if kind == "webhook":
+        env, wid = webhook_envelope(item)
+        if env is None:
+            return None, {"code": "bad_webhook", "message": "no {type,data} envelope found"}
+        pid = webhooks.product_for(_first(item, "run_id") or _first(env, "run_id"),
+                                   _first(item, "product_id"))
+        return webhooks.receive(env, wid or item.get("message_id"), pid, "relay"), None
+    return None, {"code": "unknown_kind", "message": f"unknown item kind {kind!r}"}
+
+
+async def _process(url: str, key: str, item: dict[str, Any]) -> None:
+    async with WorldClient(url, key, label="relay-item") as w:
+        await _process_with(w, item)
+
+
+async def _process_with(w: WorldClient, item: dict[str, Any]) -> None:
+    mid = str(item.get("message_id"))
+    t0 = time.monotonic()
+    try:
+        samples.save_raw(f"relay.{item.get('kind')}", item)
+    except Exception:
+        pass
+    try:
+        await w.call("endpoint_inbox_ack", {"message_id": mid}, deadline_s=10)
+    except WorldError as e:
+        events.log("relay_ack_error", message_id=mid, error=e.message[:300])
+    key = f"relay:{mid}"
+    state, stored = store.claim_message(key, item.get("kind"), call_parts(item)[0])
+    if state == "done" and stored and stored["rpc_json"]:
+        reply = json.loads(stored["rpc_json"])  # re-offered item: same answer, no new action
+        events.log("relay_replay", message_id=mid)
+    elif state == "pending":
+        return  # another poller is on it
+    else:
+        try:
+            out, err = await handle(item)
+        except Exception as e:
+            out, err = None, {"code": "internal_error", "message": repr(e)[:500]}
+            events.log("relay_handler_error", message_id=mid, error=repr(e))
+        reply = {"output": out} if err is None else {"error": err}
+        if err is None and len(json.dumps(out, default=str)) > MAX_OUTPUT:
+            reply = {"error": {"code": "output_too_large"}}
+        if err is None or err.get("code") != "internal_error":
+            store.finish_message(key, 200, reply)
+        else:
+            store.drop_message(key)
+    try:
+        r = await w.call("endpoint_reply", {"message_id": mid, **reply}, deadline_s=20)
+    except WorldError as e:
+        r = {"error": e.message[:300]}
+    events.log("relay_item", message_id=mid, kind=item.get("kind"), tool=call_parts(item)[0],
+               ok="output" in reply, reply_status=r, seconds=round(time.monotonic() - t0, 3))
+
+
+async def _poller(n: int, url: str, key: str) -> None:
+    backoff = 1.0
+    while True:
+        try:
+            async with WorldClient(url, key, label=f"relay{n}") as w:
+                while True:
+                    res = await w.call("endpoint_inbox_next", {"wait_s": WAIT_S},
+                                       deadline_s=WAIT_S + 30, attempt_timeout_s=WAIT_S + 15)
+                    _status.update(connected=True, last_poll=time.time())
+                    backoff = 1.0
+                    item = (res or {}).get("item") if isinstance(res, dict) else None
+                    if item:
+                        _status["items"] += 1
+                        _spawn(_process(url, key, item))
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            _status.update(connected=False, errors=_status["errors"] + 1)
+            events.log("relay_poller_error", poller=n, error=repr(e)[:500])
+            await asyncio.sleep(backoff)
+            backoff = min(backoff * 2, 30)
+
+
+def start() -> bool:
+    url, key = config.relay_settings()
+    if not (url and key):
+        return False
+    for n in range(POLLERS):
+        _spawn(_poller(n, url, key))
+    events.log("relay_started", url=url, pollers=POLLERS)
+    return True
+
+
+def stop() -> None:
+    for t in list(_tasks):
+        t.cancel()
+    _status["connected"] = False

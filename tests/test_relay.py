@@ -1,0 +1,121 @@
+"""Relay transport against a fake relay (names and inputs from the Factory contract v1 guide)."""
+import asyncio
+import json
+import sqlite3
+import time
+
+import httpx
+import pytest
+
+from tests.conftest import _serve
+
+KEY = "swrelay.v1.fake-key"
+
+
+@pytest.fixture
+def relay_and_door(isolated_env):
+    renv = {**isolated_env, "FAKE_RELAY_KEY": KEY}
+    rproc, rport = _serve("fake_world.relay:app", renv, "/admin/replies")
+    env = {**isolated_env, "SIMHOURS_RELAY_URL": f"http://127.0.0.1:{rport}/mcp",
+           "SIMHOURS_RELAY_KEY": KEY, "SIMHOURS_SECRET": ""}
+    dproc, dport = _serve("harness.front_door:app", env)
+    yield f"http://127.0.0.1:{rport}", env
+    dproc.terminate()
+    try:
+        dproc.wait(8)
+    except Exception:
+        dproc.kill()
+        raise AssertionError("front door did not stop on SIGTERM")
+    rproc.kill()  # fake relay would otherwise wait out an open 20 s long-poll
+    rproc.wait(5)
+    try:
+        for (pid,) in sqlite3.connect(env["HARNESS_DB"]).execute("SELECT pid FROM versions"):
+            import os
+            try:
+                os.kill(pid, 15)
+            except ProcessLookupError:
+                pass
+    except Exception:
+        pass
+
+
+async def _enqueue(base, item):
+    async with httpx.AsyncClient() as h:
+        await h.post(f"{base}/admin/enqueue", json=item)
+
+
+async def _replies(base, n, timeout=30):
+    t0 = time.monotonic()
+    async with httpx.AsyncClient() as h:
+        while time.monotonic() - t0 < timeout:
+            r = (await h.get(f"{base}/admin/replies")).json()
+            if len(r["replies"]) >= n:
+                return r
+            await asyncio.sleep(0.2)
+    raise AssertionError(f"only {r}")
+
+
+async def test_relay_health_and_calls(relay_and_door):
+    base, env = relay_and_door
+    await _enqueue(base, {"message_id": "m1", "kind": "health", "sent_wall_ms": 0})
+    r = await _replies(base, 1)
+    assert r["replies"][0]["output"]["contract_version"] == "1"
+    assert "m1" in r["acks"]
+
+    await _enqueue(base, {"message_id": "m2", "kind": "call", "tool": "deliver",
+                          "arguments": {"product_id": "nope", "request_id": "R1",
+                                        "kind": "ticket.created", "virtual_now": "x",
+                                        "payload": {"ticket_id": "T1", "order_id": ""}}})
+    r = await _replies(base, 2)
+    out = r["replies"][1]["output"]
+    assert out["status"] == "rejected" and out["request_id"] == "R1"
+
+    # same message_id re-offered (e.g. not acked in 30 s): same output, not acted on again
+    await _enqueue(base, {"message_id": "m2", "kind": "call", "tool": "deliver",
+                          "arguments": {"product_id": "nope", "request_id": "R2",
+                                        "kind": "ticket.created", "virtual_now": "x",
+                                        "payload": {}}})
+    r = await _replies(base, 3)
+    assert r["replies"][2]["output"] == out
+    rows = sqlite3.connect(env["HARNESS_DB"]).execute("SELECT request_id FROM deliveries").fetchall()
+    assert rows == [("R1",)]
+
+    await _enqueue(base, {"message_id": "m3", "kind": "call", "tool": "nope", "arguments": {}})
+    r = await _replies(base, 4)
+    assert r["replies"][3]["error"]["code"] == "unknown_tool"
+
+
+async def test_relay_submit_order_and_status(relay_and_door):
+    base, env = relay_and_door
+    world = {"mcp_url": "https://synthetic.invalid/api/mcp/runs/r1", "factory_token": "t1-xxxxxx",
+             "app_token": "t2-xxxxxx", "webhook_secret": "whsec_x", "expires_at": "x"}
+    args = dict(order_id="o1", run_id="r1", kind="new_product", client_name="Contract Check",
+                request_text="x", world=world, virtual_now="2026-12-13T18:00:00-05:00")
+    await _enqueue(base, {"message_id": "s1", "kind": "call", "tool": "submit_order",
+                          "arguments": args})
+    r = await _replies(base, 1)
+    assert r["replies"][0]["output"]["accepted"] is True
+    await asyncio.sleep(1)
+    await _enqueue(base, {"message_id": "s2", "kind": "call", "tool": "order_status",
+                          "arguments": {"order_id": "o1"}})
+    r = await _replies(base, 2)
+    st = r["replies"][1]["output"]
+    assert st["state"] in {"queued", "discovering", "building", "testing", "deploying", "live",
+                           "failed"}
+    assert not isinstance(st.get("release"), dict)
+
+
+async def test_relay_webhook_dedup(relay_and_door):
+    base, env = relay_and_door
+    env_ = {"type": "approval.decided", "timestamp": "2026-12-14T09:00:00-05:00",
+            "data": {"approval_id": "A1", "subject": "x", "amount": 41200,
+                     "decision": "approved", "by": "tomas"}}
+    await _enqueue(base, {"message_id": "w1", "kind": "webhook", "webhook_id": "wh1",
+                          "body": env_})
+    await _enqueue(base, {"message_id": "w2", "kind": "webhook", "webhook_id": "wh2",
+                          "body": env_})  # same event, new webhook id
+    r = await _replies(base, 2)
+    outs = sorted(json.dumps(x["output"]) for x in r["replies"])
+    assert '"duplicate": true' in outs[0] or '"duplicate": true' in outs[1]
+    n = sqlite3.connect(env["HARNESS_DB"]).execute("SELECT count(*) FROM world_events").fetchone()
+    assert n == (1,)

@@ -22,6 +22,22 @@ def _bucket(msg: dict[str, Any]) -> str:
     return tool
 
 
+def save_raw(bucket: str, obj: Any, secrets: list[str] | None = None) -> None:
+    """Save one sample of an already-parsed object (relay items, webhook envelopes)."""
+    bucket = re.sub(r"[^A-Za-z0-9_.-]", "_", bucket)[:80]
+    d = config.NOTES_DIR / "payload_samples" / bucket
+    if bucket not in _counts:
+        _counts[bucket] = len(list(d.glob("*.json"))) if d.exists() else 0
+    if _counts[bucket] >= config.PAYLOAD_SAMPLES_PER_TOOL:
+        return
+    _counts[bucket] += 1
+    from harness.world import scrub
+    d.mkdir(parents=True, exist_ok=True)
+    (d / f"{_counts[bucket]:03d}-{int(time.time())}.json").write_text(
+        json.dumps(scrub(obj, (secrets or []) + [config.simhours_secret()]), indent=2))
+    events.log("payload_sample", bucket=bucket, n=_counts[bucket])
+
+
 def save(body: bytes) -> None:
     try:
         msg = json.loads(body)

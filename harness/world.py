@@ -162,8 +162,9 @@ async def snapshot(order_id: str, world: dict[str, Any]) -> dict[str, Any]:
     url = world.get("mcp_url")
     secrets = [str(world.get(k) or "") for k in ("factory_token", "app_token")]
     out: dict[str, Any] = {"order_id": order_id, "mcp_url": url, "taken_at": time.time()}
-    if not url or not any(secrets):
-        events.log("world_snapshot_skipped", order_id=order_id, reason="no mcp_url or token")
+    if not config.world_url_ok(url) or not any(secrets):
+        events.log("world_snapshot_skipped", order_id=order_id,
+                   reason="mcp_url not https (synthetic during Check contract) or no token")
         return out
     view: Any = None
     for label, token_key in (("factory", "factory_token"), ("app", "app_token")):

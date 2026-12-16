@@ -141,3 +141,78 @@ async def test_repeated_webhook_id_is_never_acted_on_twice(front_door, door_env)
         "SELECT request_id FROM deliveries").fetchall()
     assert rows == [("A",)]  # B was never acted on
     assert '"webhook_id_replay"' in Path(door_env["HARNESS_EVENTS"]).read_text()
+
+
+def _parse_rpc(resp):
+    ct = resp.headers.get("content-type", "")
+    if "text/event-stream" in ct:
+        for line in resp.text.splitlines():
+            if line.startswith("data:"):
+                m = json.loads(line[5:])
+                if "id" in m:
+                    return m
+        raise AssertionError(resp.text)
+    return resp.json()
+
+
+@pytest.mark.parametrize("door_env", [{"RESPONSE_MODE": "sse"}, {"RESPONSE_MODE": "json"}],
+                         indirect=True, ids=["sse", "json"])
+async def test_legacy_initialize_flow_like_simhours(front_door, door_env):
+    """initialize -> notifications/initialized -> tools/list -> tools/call, each signed."""
+    from harness.signed_client import standard_webhook_headers
+
+    async def post(h, msg, extra=None):
+        body = json.dumps(msg).encode()
+        headers = {"content-type": "application/json",
+                   "accept": "application/json, text/event-stream",
+                   **standard_webhook_headers(SECRET, body), **(extra or {})}
+        return await h.post(front_door, content=body, headers=headers)
+
+    async with httpx.AsyncClient(timeout=30) as h:
+        r = await post(h, {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+            "protocolVersion": "2025-06-18", "capabilities": {},
+            "clientInfo": {"name": "simhours", "version": "1"}}})
+        assert r.status_code == 200, r.text
+        init = _parse_rpc(r)
+        assert "result" in init, init
+        extra = {"mcp-protocol-version": init["result"]["protocolVersion"]}
+        sid = r.headers.get("mcp-session-id")
+        if sid:
+            extra["mcp-session-id"] = sid
+        r = await post(h, {"jsonrpc": "2.0", "method": "notifications/initialized"}, extra)
+        assert r.status_code in (200, 202), r.text
+        r = await post(h, {"jsonrpc": "2.0", "id": 2, "method": "tools/list"}, extra)
+        names = {t["name"] for t in _parse_rpc(r)["result"]["tools"]}
+        assert names == {"describe", "submit_order", "order_status", "deliver"}
+        t0 = time.monotonic()
+        r = await post(h, {"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+                           "params": {"name": "describe", "arguments": {}}}, extra)
+        assert time.monotonic() - t0 < 5
+        res = _parse_rpc(r)["result"]
+        assert not res.get("isError")
+        assert res["structuredContent"]["contract_version"] == "1"
+        r = await post(h, {"jsonrpc": "2.0", "id": 4, "method": "tools/call",
+                           "params": {"name": "order_status", "arguments": {"order_id": "nope"}}},
+                       extra)
+        st = _parse_rpc(r)["result"]["structuredContent"]
+        assert st["state"] == "failed" and "release" not in st
+
+
+async def test_https_world_webhook_route(front_door, door_env):
+    import base64
+    from harness.signed_client import standard_webhook_headers
+    wh_secret = "whsec_" + base64.b64encode(b"w" * 32).decode()
+    world = {**UNREACHABLE, "webhook_secret": wh_secret}
+    async with signed_client(front_door, SECRET) as c:
+        await call(c, "submit_order", **_order("h1", world))
+    hook = front_door.replace("/mcp", "/hooks/hrd-h1")
+    env_ = {"type": "refund.settled", "timestamp": "2026-12-14T10:00:00-05:00",
+            "data": {"refund_id": "rf1", "order_id": "HT-1", "amount": 17200, "status": "settled"}}
+    body = json.dumps(env_).encode()
+    async with httpx.AsyncClient() as h:
+        r1 = await h.post(hook, content=body, headers=standard_webhook_headers(wh_secret, body))
+        r2 = await h.post(hook, content=body, headers=standard_webhook_headers(wh_secret, body))
+        bad = await h.post(hook, content=body, headers=standard_webhook_headers(SECRET, body))
+    assert r1.json() == {"received": True, "duplicate": False}
+    assert r2.json() == {"received": True, "duplicate": True}
+    assert bad.status_code == 401

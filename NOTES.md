@@ -74,3 +74,25 @@
 - Run deadline: 03:00 on the run clock (3120 virtual minutes from start).
 - Reachability: 12:30 UTC Check health on the factory@1.0.0 endpoint -> endpoint_unreachable;
   again nothing reached ngrok. Relay transport is the fallback.
+
+## After reading the Factory contract v1 guide (13:40 UTC) — see notes/factory_contract_v1.md
+Fixed to match the guide:
+- order_status.release is a version STRING ("1.0.0"), omitted until there is one (was an object).
+- deliver budget 45 s (guide deadline 60 s default; leave margin for tunnel/relay).
+- World calls only when world.mcp_url is https:// (Check contract sends a synthetic mcp_url).
+- Sim Hours' HTTPS client uses the legacy initialize handshake: tested raw in both modes.
+- Webhooks do NOT come through deliver: the world POSTs them to release.webhook_url
+  (door route POST /hooks/<product_id>, verified with world.webhook_secret) or sends kind
+  "webhook" relay items. Deduped on webhook-id AND event id (approval_id / refund_id), stored in
+  world_events, then handed to the live app as an internal delivery (kind = event type).
+- Relay worker (harness/relay.py) inside the door process: 3 pollers, ack, handle
+  call/health/probe/webhook, reply; re-offered message_id gets the first output again.
+  Item field names beyond message_id/kind are not in the guide: parsed defensively, the first 20
+  items per kind are saved to notes/payload_samples/relay.<kind>/.
+Differences from the brief:
+- Amounts in the Halden world are US CENTS.
+- Read helpdesk_get_ticket's top-level `text` (ticket.text is empty on routine tickets).
+- Channel is "refund-approvals" without '#'.
+- payments_refund is per line and irreversible; settles ~30 virtual min later.
+Open: the stub guard refuses mark_build_complete for non-Halden orders, but the
+factory-contract-check scenario expects mark_build_complete.

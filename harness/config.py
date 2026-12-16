@@ -32,10 +32,20 @@ if RESPONSE_MODE not in ("json", "sse"):
 
 SIGNATURE_TOLERANCE_S = 300
 # deliver answers within this budget; unfinished work answers `deferred` and continues in background
-DELIVER_BUDGET_S = float(os.environ.get("DELIVER_BUDGET_S", "60"))
+# contract deadline is 60 s by default; answer well inside it (tunnel/relay overhead)
+DELIVER_BUDGET_S = float(os.environ.get("DELIVER_BUDGET_S", "45"))
 DELIVER_WAIT_S = DELIVER_BUDGET_S + 5  # how long a duplicate request_id waits for the first one
 BACKGROUND_WORK_S = 900.0  # how long background delivery work keeps retrying the app
 PAYLOAD_SAMPLES_PER_TOOL = 20
+# Contract guide: during Check contract world.mcp_url is synthetic; only call https:// worlds.
+# Tests set ALLOW_HTTP_WORLD=1 to reach the local fake world.
+ALLOW_HTTP_WORLD = os.environ.get("ALLOW_HTTP_WORLD") == "1"
+
+
+def world_url_ok(url: str | None) -> bool:
+    if not url:
+        return False
+    return url.startswith("https://") or (ALLOW_HTTP_WORLD and url.startswith("http://127.0.0.1"))
 
 
 def simhours_secret() -> str:
@@ -47,3 +57,13 @@ def simhours_secret() -> str:
         if s:
             return s
     return ""
+
+
+def relay_settings() -> tuple[str, str]:
+    """(SIMHOURS_RELAY_URL, SIMHOURS_RELAY_KEY) from the environment or .env; '' when unset."""
+    file_vals = dotenv_values(DOTENV_PATH) if DOTENV_PATH.exists() else {}
+    url = (os.environ.get("SIMHOURS_RELAY_URL") or file_vals.get("SIMHOURS_RELAY_URL") or "").strip()
+    key = (os.environ.get("SIMHOURS_RELAY_KEY") or file_vals.get("SIMHOURS_RELAY_KEY") or "").strip()
+    if key.lower().startswith("bearer "):
+        key = key[7:].strip()
+    return url, key

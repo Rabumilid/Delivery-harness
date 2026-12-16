@@ -24,6 +24,11 @@ CREATE TABLE IF NOT EXISTS messages (
   webhook_id TEXT PRIMARY KEY, state TEXT, rpc_method TEXT, tool TEXT, status INTEGER,
   rpc_json TEXT, created REAL, updated REAL
 );
+CREATE TABLE IF NOT EXISTS world_events (
+  event_key TEXT PRIMARY KEY, webhook_ids TEXT, product_id TEXT, type TEXT, envelope_json TEXT,
+  source TEXT, received REAL, done_json TEXT, done REAL
+);
+CREATE TABLE IF NOT EXISTS world_webhook_ids (webhook_id TEXT PRIMARY KEY, event_key TEXT);
 CREATE TABLE IF NOT EXISTS routes (
   product_id TEXT PRIMARY KEY, version TEXT, port INTEGER, order_id TEXT, updated REAL
 );
@@ -221,3 +226,29 @@ def drop_message(webhook_id: str) -> None:
 def get_message(webhook_id: str) -> dict[str, Any] | None:
     r = query_one("SELECT * FROM messages WHERE webhook_id=?", (webhook_id,))
     return dict(r) if r else None
+
+
+# ---------------------------------------------------------------- world events (webhooks)
+
+def record_world_event(webhook_id: str | None, key: str | None, product_id: str | None,
+                       envelope: dict[str, Any], source: str) -> bool:
+    """True if this event is new (by webhook-id AND by event key)."""
+    key = key or f"webhook:{webhook_id}"
+    with tx() as c:
+        if webhook_id and c.execute("SELECT 1 FROM world_webhook_ids WHERE webhook_id=?",
+                                    (webhook_id,)).fetchone():
+            return False
+        if webhook_id:
+            c.execute("INSERT INTO world_webhook_ids VALUES (?,?)", (webhook_id, key))
+        if c.execute("SELECT 1 FROM world_events WHERE event_key=?", (key,)).fetchone():
+            return False
+        c.execute("INSERT INTO world_events VALUES (?,?,?,?,?,?,?,?,?)",
+                  (key, webhook_id, product_id, envelope.get("type"), json.dumps(envelope),
+                   source, time.time(), None, None))
+        return True
+
+
+def mark_world_event_done(key: str, result: dict[str, Any]) -> None:
+    with tx() as c:
+        c.execute("UPDATE world_events SET done_json=?, done=? WHERE event_key=?",
+                  (json.dumps(result), time.time(), key))

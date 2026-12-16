@@ -27,6 +27,7 @@ def isolated_env(tmp_path, monkeypatch):
         "APP_BASE_PORT": str(_free_port()),
         "HARNESS_NOTES_DIR": str(tmp_path / "notes"),
         "HARNESS_DOTENV": str(tmp_path / "no.env"),
+        "ALLOW_HTTP_WORLD": "1",
     }
     for k, v in env.items():
         monkeypatch.setenv(k, v)

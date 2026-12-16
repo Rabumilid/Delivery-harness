@@ -19,7 +19,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 from standardwebhooks.webhooks import Webhook, WebhookVerificationError
 
-from harness import config, events, orders, router, samples, store
+from harness import config, events, orders, relay, router, samples, store, webhooks
 
 log = logging.getLogger("front_door")
 
@@ -91,10 +91,13 @@ async def order_status(order_id: str) -> dict[str, Any]:
     """State of an order: queued|discovering|building|testing|deploying|live|failed."""
     o = store.get_order(order_id)
     if not o:
-        return {"state": "failed", "stage": "unknown", "note": f"unknown order_id {order_id}",
-                "release": None}
-    return {"state": o["state"], "stage": o["stage"], "note": o["note"] or "",
-            "release": o["release"]}
+        return {"state": "failed", "stage": "unknown", "note": f"unknown order_id {order_id}"}
+    rel = o["release"]
+    version = rel.get("version") if isinstance(rel, dict) else rel
+    out = {"state": o["state"], "stage": o["stage"] or "", "note": (o["note"] or "")[:2000]}
+    if version:
+        out["release"] = str(version)  # contract: a string such as "1.0.0", not an object
+    return out
 
 
 async def _work(request_id: str, route: dict[str, Any], body: dict[str, Any]) -> dict[str, Any]:
@@ -198,7 +201,7 @@ async def _resume_background_work() -> None:
 
 
 def _startup_checks() -> None:
-    if not config.simhours_secret():
+    if not config.simhours_secret() and not all(config.relay_settings()):
         msg = ("SIMHOURS_SECRET is missing: set it in .env (or the environment). "
                "Every request will be rejected with 401 until it is set.")
         log.error(msg)
@@ -306,12 +309,18 @@ class AuthAndLog:
                 if msg["type"] == "lifespan.startup":
                     _startup_checks()
                     _spawn(_resume_background_work())
+                    if relay.start():
+                        print("relay: polling Sim Hours inbox", file=sys.stderr, flush=True)
+                elif msg["type"] == "lifespan.shutdown":
+                    relay.stop()
                 return msg
             return await self.app(scope, lifespan_receive, send)
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
         if scope["path"] in ("/healthz", "/healthz/"):
-            return await _plain(send, 200, b'{"ok":true}')
+            return await _plain(send, 200, json.dumps({"ok": True, "relay": relay.status()}).encode())
+        if scope["path"].startswith("/hooks/"):
+            return await _world_webhook(scope, receive, send)
         chunks = []
         while True:
             msg = await receive()
@@ -360,6 +369,41 @@ class AuthAndLog:
         if not webhook_id or scope["method"] != "POST":
             return await self.app(scope, replay, send)
         await _once_per_webhook_id(webhook_id, body, self.app, scope, replay, send)
+
+
+async def _read_body(receive) -> bytes | None:
+    chunks = []
+    while True:
+        msg = await receive()
+        if msg["type"] == "http.disconnect":
+            return None
+        chunks.append(msg.get("body", b""))
+        if not msg.get("more_body"):
+            return b"".join(chunks)
+
+
+async def _world_webhook(scope, receive, send) -> None:
+    """POST /hooks/<product_id>: world -> app webhooks, signed with that run's webhook_secret."""
+    body = await _read_body(receive)
+    if body is None:
+        return
+    product_id = scope["path"][len("/hooks/"):].strip("/")
+    headers = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in scope["headers"]}
+    secret = webhooks.secret_for(product_id) if product_id else None
+    if scope["method"] != "POST" or not secret:
+        events.log("webhook_rejected", product_id=product_id, reason="unknown product or method")
+        return await _plain(send, 404, b'{"error":"unknown product"}')
+    ok, why = verify_standard_webhooks(headers, body, secret)
+    envelope = webhooks.parse_body(body)
+    if not ok or envelope is None:
+        events.log("webhook_rejected", product_id=product_id, reason=why)
+        return await _plain(send, 401, json.dumps({"error": why}).encode())
+    try:
+        samples.save_raw(f"webhook.{envelope.get('type')}", envelope)
+    except Exception:
+        pass
+    out = webhooks.receive(envelope, headers.get("webhook-id"), product_id, "https")
+    return await _plain(send, 200, json.dumps(out).encode())
 
 
 def _rpc_request(body: bytes) -> dict[str, Any]:
