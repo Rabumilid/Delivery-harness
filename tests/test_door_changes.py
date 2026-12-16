@@ -116,3 +116,28 @@ async def test_world_client_retries_503(isolated_env, monkeypatch):
         assert r["ticket_id"] == "T9"
     finally:
         proc.terminate()
+
+
+async def test_repeated_webhook_id_is_never_acted_on_twice(front_door, door_env):
+    import httpx2
+    from mcp import Client
+    from mcp.client.streamable_http import streamable_http_client
+    from harness.signed_client import standard_webhook_headers
+
+    async def sign(request):
+        body = request.content
+        msg_id = "msg_fixed_1" if request.headers.get("mcp-name") == "deliver" else None
+        for k, v in standard_webhook_headers(SECRET, body, msg_id=msg_id).items():
+            request.headers[k] = v
+
+    async with httpx2.AsyncClient(event_hooks={"request": [sign]}, timeout=60) as http:
+        async with Client(streamable_http_client(front_door, http_client=http)) as c:
+            first = await call(c, "deliver", product_id="nope", request_id="A",
+                               kind="ticket.created", virtual_now="x", payload={})
+            second = await call(c, "deliver", product_id="nope", request_id="B",
+                                kind="ticket.created", virtual_now="x", payload={})
+    assert first["request_id"] == "A" and second == first
+    rows = sqlite3.connect(door_env["HARNESS_DB"]).execute(
+        "SELECT request_id FROM deliveries").fetchall()
+    assert rows == [("A",)]  # B was never acted on
+    assert '"webhook_id_replay"' in Path(door_env["HARNESS_EVENTS"]).read_text()

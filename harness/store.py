@@ -20,6 +20,10 @@ CREATE TABLE IF NOT EXISTS deliveries (
   state TEXT, response_json TEXT, version TEXT, created REAL, updated REAL,
   bg INTEGER DEFAULT 0, final_json TEXT, final_at REAL
 );
+CREATE TABLE IF NOT EXISTS messages (
+  webhook_id TEXT PRIMARY KEY, state TEXT, rpc_method TEXT, tool TEXT, status INTEGER,
+  rpc_json TEXT, created REAL, updated REAL
+);
 CREATE TABLE IF NOT EXISTS routes (
   product_id TEXT PRIMARY KEY, version TEXT, port INTEGER, order_id TEXT, updated REAL
 );
@@ -166,6 +170,7 @@ def recover_deliveries_on_startup() -> list[dict[str, Any]]:
     it). Rows answered `deferred` whose background work never finished are returned to resume."""
     with tx() as c:
         c.execute("DELETE FROM deliveries WHERE state='pending'")
+        c.execute("DELETE FROM messages WHERE state='pending'")
         rows = c.execute("SELECT * FROM deliveries WHERE bg=1 AND final_json IS NULL").fetchall()
     return [dict(r) for r in rows]
 
@@ -178,4 +183,41 @@ def release_delivery(request_id: str) -> None:
 
 def get_delivery(request_id: str) -> dict[str, Any] | None:
     r = query_one("SELECT * FROM deliveries WHERE request_id=?", (request_id,))
+    return dict(r) if r else None
+
+
+# ---------------------------------------------------------------- messages (webhook-id dedupe)
+
+def claim_message(webhook_id: str, rpc_method: str | None, tool: str | None
+                  ) -> tuple[str, dict[str, Any] | None]:
+    """("new", None) | ("done", stored) | ("pending", None). Stale pending rows are taken over."""
+    now = time.time()
+    with tx() as c:
+        r = c.execute("SELECT * FROM messages WHERE webhook_id=?", (webhook_id,)).fetchone()
+        if r is None:
+            c.execute("INSERT INTO messages VALUES (?,?,?,?,?,?,?,?)",
+                      (webhook_id, "pending", rpc_method, tool, None, None, now, now))
+            return "new", None
+        if r["state"] == "done":
+            return "done", dict(r)
+        if now - r["updated"] > STALE_PENDING_S:
+            c.execute("UPDATE messages SET updated=? WHERE webhook_id=?", (now, webhook_id))
+            return "new", None
+        return "pending", None
+
+
+def finish_message(webhook_id: str, status: int, rpc: dict[str, Any] | None) -> None:
+    with tx() as c:
+        c.execute("UPDATE messages SET state='done', status=?, rpc_json=?, updated=? "
+                  "WHERE webhook_id=?", (status, json.dumps(rpc) if rpc else None, time.time(),
+                                         webhook_id))
+
+
+def drop_message(webhook_id: str) -> None:
+    with tx() as c:
+        c.execute("DELETE FROM messages WHERE webhook_id=? AND state='pending'", (webhook_id,))
+
+
+def get_message(webhook_id: str) -> dict[str, Any] | None:
+    r = query_one("SELECT * FROM messages WHERE webhook_id=?", (webhook_id,))
     return dict(r) if r else None

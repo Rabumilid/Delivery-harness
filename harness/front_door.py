@@ -353,7 +353,89 @@ class AuthAndLog:
                 return {"type": "http.request", "body": body, "more_body": False}
             return await receive()
 
-        await self.app(scope, replay, send)
+        webhook_id = headers.get("webhook-id")
+        if not webhook_id or scope["method"] != "POST":
+            return await self.app(scope, replay, send)
+        await _once_per_webhook_id(webhook_id, body, self.app, scope, replay, send)
+
+
+def _rpc_request(body: bytes) -> dict[str, Any]:
+    try:
+        msg = json.loads(body)
+        return msg if isinstance(msg, dict) else {}
+    except Exception:
+        return {}
+
+
+def _rpc_reply_from(content_type: str, raw: bytes) -> dict[str, Any] | None:
+    """The JSON-RPC response inside a JSON or SSE body (pings and notifications skipped)."""
+    candidates: list[Any] = []
+    if "application/json" in content_type:
+        try:
+            candidates = [json.loads(raw)]
+        except Exception:
+            return None
+    elif "text/event-stream" in content_type:
+        for line in raw.decode("utf-8", "replace").splitlines():
+            if line.startswith("data:"):
+                try:
+                    candidates.append(json.loads(line[5:].strip()))
+                except Exception:
+                    pass
+    for c in candidates:
+        if isinstance(c, dict) and "id" in c and ("result" in c or "error" in c):
+            return c
+    return None
+
+
+async def _once_per_webhook_id(webhook_id: str, body: bytes, app, scope, receive, send) -> None:
+    """Never act twice on a webhook-id: the first JSON-RPC result is stored and answered again
+    (as JSON, with the repeat's JSON-RPC id) for any repeat."""
+    req = _rpc_request(body)
+    tool = (req.get("params") or {}).get("name") if req.get("method") == "tools/call" else None
+    state, stored = store.claim_message(webhook_id, req.get("method"), tool)
+    t0 = time.monotonic()
+    while state == "pending" and time.monotonic() - t0 < config.DELIVER_WAIT_S + 10:
+        await asyncio.sleep(0.25)
+        m = store.get_message(webhook_id)
+        if m and m["state"] == "done":
+            state, stored = "done", m
+    if state == "pending":
+        return await _plain(send, 503, b'{"error":"first delivery of this webhook-id is still '
+                                       b'running"}')
+    if state == "done":
+        events.log("webhook_id_replay", webhook_id=webhook_id, tool=tool,
+                   waited_s=round(time.monotonic() - t0, 2))
+        rpc = json.loads(stored["rpc_json"]) if stored and stored["rpc_json"] else None
+        if rpc is None:
+            return await _plain(send, stored["status"] or 202, b"")
+        if "id" in req:
+            rpc = {**rpc, "id": req["id"]}
+        return await _plain(send, 200, json.dumps(rpc).encode())
+
+    status, ctype, chunks = 500, "", []
+
+    async def capture(msg):
+        nonlocal status, ctype
+        if msg["type"] == "http.response.start":
+            status = msg["status"]
+            for k, v in msg.get("headers", []):
+                if k.lower() == b"content-type":
+                    ctype = v.decode("latin-1").lower()
+        elif msg["type"] == "http.response.body":
+            chunks.append(msg.get("body", b""))
+        await send(msg)
+
+    try:
+        await app(scope, receive, capture)
+    except BaseException:
+        store.drop_message(webhook_id)
+        raise
+    rpc = _rpc_reply_from(ctype, b"".join(chunks))
+    if status >= 500 or (status == 200 and rpc is None and "id" in req):
+        store.drop_message(webhook_id)  # nothing usable to replay; let a repeat run it
+    else:
+        store.finish_message(webhook_id, status, rpc)
 
 
 async def _plain(send, status: int, body: bytes, extra_headers: list | None = None) -> None:

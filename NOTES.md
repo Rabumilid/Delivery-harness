@@ -36,3 +36,18 @@
 - Secret: `SIMHOURS_SIGNING_SECRET`, else `SIMHOURS_SECRET` (whsec_ value).
 - 12:13 UTC: one self-test call through ngrok (describe) from this machine; its payload samples
   (rpc.server_discover, rpc.tools_list, describe) are ours, not Sim Hours'.
+
+## From the Sim Hours endpoint page (12:20 UTC)
+- Endpoint was registered against `contract-check@1.0.0` (tools describe/start/echo/change), not
+  the Factory contract (describe/submit_order/order_status/deliver). A Halden Trail run needs a
+  Factory-contract endpoint, else `contract_mismatch`.
+- Rule `duplicate_message`: a repeated webhook-id is never acted on twice; answering the first
+  result again is correct. Door now stores the first JSON-RPC result per webhook-id and replays it
+  (as JSON, with the repeat's JSON-RPC id). The tool is not called again.
+- Check rules: health, answers, deadline, output_schema, idempotent, duplicate_message, change,
+  signature. Daily limit on checks; a run uses an endpoint only after its last check passed.
+- `endpoint_unreachable` at 12:09 and 12:15 UTC: no request reached the ngrok agent (its
+  inspector shows none); from here the public URL works (DNS, TLS, signed calls). Cause unknown.
+- Relay transport exists (app connects out: endpoint_inbox_next / endpoint_inbox_ack /
+  endpoint_reply, run_webhook_send) and needs no public URL.
+- submit_order's world also carries "the webhook secrets" (for run webhooks we may send).
