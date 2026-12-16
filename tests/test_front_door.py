@@ -25,6 +25,11 @@ def test_bad_bearer():
     assert not verify_request(h, BODY, SECRET)[0]
 
 
+def test_unsigned_says_so():
+    ok, why = verify_request({}, BODY, SECRET)
+    assert not ok and why.startswith("unsigned request")
+
+
 def test_tampered_body():
     assert verify_request(_h(), BODY + b" ", SECRET)[1] == "bad signature"
 

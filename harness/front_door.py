@@ -216,7 +216,10 @@ def verify_request(headers: dict[str, str], body: bytes, secret: str,
         return False, "server has no SIMHOURS_SECRET configured"
     if "webhook-signature" in headers:  # Standard Webhooks (what Sim Hours documents)
         return verify_standard_webhooks(headers, body, secret)
-    return verify_legacy(headers, body, secret, now)
+    if "x-simhours-signature" in headers:
+        return verify_legacy(headers, body, secret, now)
+    return False, ("unsigned request: Sim Hours signs every call with Standard Webhooks "
+                   "(webhook-id, webhook-timestamp, webhook-signature)")
 
 
 def verify_standard_webhooks(headers: dict[str, str], body: bytes,
