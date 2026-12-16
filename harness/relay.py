@@ -104,29 +104,37 @@ async def handle(item: dict[str, Any]) -> tuple[dict[str, Any] | None, dict[str,
     return None, {"code": "unknown_kind", "message": f"unknown item kind {kind!r}"}
 
 
-async def _process(url: str, key: str, item: dict[str, Any]) -> None:
-    async with WorldClient(url, key, label="relay-item") as w:
+async def _process(w: WorldClient, item: dict[str, Any]) -> None:
+    """Handle one item using the poller's warm reply connection."""
+    try:
         await _process_with(w, item)
+    except Exception as e:
+        events.log("relay_process_error", message_id=item.get("message_id"), error=repr(e)[:500])
+
+
+async def _ack(w: WorldClient, mid: str) -> None:
+    try:
+        await w.call("endpoint_inbox_ack", {"message_id": mid}, deadline_s=10)
+    except WorldError as e:
+        events.log("relay_ack_error", message_id=mid, error=e.message[:300])
 
 
 async def _process_with(w: WorldClient, item: dict[str, Any]) -> None:
     mid = str(item.get("message_id"))
     t0 = time.monotonic()
+    ack = asyncio.get_running_loop().create_task(_ack(w, mid))  # in parallel with the work
     try:
         samples.save_raw(f"relay.{item.get('kind')}", item)
     except Exception:
         pass
-    try:
-        await w.call("endpoint_inbox_ack", {"message_id": mid}, deadline_s=10)
-    except WorldError as e:
-        events.log("relay_ack_error", message_id=mid, error=e.message[:300])
     key = f"relay:{mid}"
     state, stored = store.claim_message(key, item.get("kind"), call_parts(item)[0])
+    if state == "pending":
+        ack.cancel()
+        return  # another poller is on it
     if state == "done" and stored and stored["rpc_json"]:
         reply = json.loads(stored["rpc_json"])  # re-offered item: same answer, no new action
         events.log("relay_replay", message_id=mid)
-    elif state == "pending":
-        return  # another poller is on it
     else:
         try:
             out, err = await handle(item)
@@ -140,19 +148,26 @@ async def _process_with(w: WorldClient, item: dict[str, Any]) -> None:
             store.finish_message(key, 200, reply)
         else:
             store.drop_message(key)
+    await ack
     try:
         r = await w.call("endpoint_reply", {"message_id": mid, **reply}, deadline_s=20)
     except WorldError as e:
         r = {"error": e.message[:300]}
-    events.log("relay_item", message_id=mid, kind=item.get("kind"), tool=call_parts(item)[0],
-               ok="output" in reply, reply_status=r, seconds=round(time.monotonic() - t0, 3))
+    late_ms = int(time.time() * 1000) - int(item.get("deadline_ms") or 0) \
+        if item.get("deadline_ms") else None
+    events.log("relay_item", message_id=mid, item_kind=item.get("kind"),
+               tool=call_parts(item)[0], run_id=item.get("run_id"), ok="output" in reply,
+               reply_status=r, seconds=round(time.monotonic() - t0, 3),
+               past_deadline_ms=late_ms if late_ms and late_ms > 0 else 0)
 
 
 async def _poller(n: int, url: str, key: str) -> None:
     backoff = 1.0
     while True:
         try:
-            async with WorldClient(url, key, label=f"relay{n}") as w:
+            async with WorldClient(url, key, label=f"relay{n}") as w, \
+                    WorldClient(url, key, label=f"relay{n}-reply") as rw:
+                await rw.list_tools(deadline_s=20)  # warm the reply connection up front
                 while True:
                     res = await w.call("endpoint_inbox_next", {"wait_s": WAIT_S},
                                        deadline_s=WAIT_S + 30, attempt_timeout_s=WAIT_S + 15)
@@ -161,7 +176,7 @@ async def _poller(n: int, url: str, key: str) -> None:
                     item = (res or {}).get("item") if isinstance(res, dict) else None
                     if item:
                         _status["items"] += 1
-                        _spawn(_process(url, key, item))
+                        _spawn(_process(rw, item))
         except asyncio.CancelledError:
             raise
         except Exception as e:

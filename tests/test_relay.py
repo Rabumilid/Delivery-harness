@@ -57,13 +57,23 @@ async def _replies(base, n, timeout=30):
 
 async def test_relay_health_and_calls(relay_and_door):
     base, env = relay_and_door
-    await _enqueue(base, {"message_id": "m1", "kind": "health", "sent_wall_ms": 0})
+    # real item shape seen from Sim Hours (16 Dec): tool + args, deadline_ms
+    await _enqueue(base, {"message_id": "m1", "run_id": None, "kind": "health",
+                          "sent_at": "x", "deadline": "x",
+                          "deadline_ms": int(time.time() * 1000) + 5000, "delivery": 1,
+                          "tool": "describe", "args": {}})
+    t0 = time.monotonic()
     r = await _replies(base, 1)
+    assert time.monotonic() - t0 < 3
     assert r["replies"][0]["output"]["contract_version"] == "1"
     assert "m1" in r["acks"]
+    await asyncio.sleep(0.3)
+    ev = [json.loads(x) for x in open(env["HARNESS_EVENTS"])]
+    it = [e for e in ev if e["kind"] == "relay_item"]
+    assert it and it[0]["item_kind"] == "health" and it[0]["past_deadline_ms"] == 0
 
     await _enqueue(base, {"message_id": "m2", "kind": "call", "tool": "deliver",
-                          "arguments": {"product_id": "nope", "request_id": "R1",
+                          "args": {"product_id": "nope", "request_id": "R1",
                                         "kind": "ticket.created", "virtual_now": "x",
                                         "payload": {"ticket_id": "T1", "order_id": ""}}})
     r = await _replies(base, 2)
