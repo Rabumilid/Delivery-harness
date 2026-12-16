@@ -66,9 +66,8 @@ async def submit_order(
 ) -> dict[str, Any]:
     """Accept a new_product or change order. Real work runs in the background."""
     existing = store.get_order(order_id)
-    if existing:
-        return {"accepted": True, "product_id": existing["product_id"],
-                "message": f"order {order_id} already received; state={existing['state']}"}
+    if existing:  # idempotent on order_id: exactly the first answer, never the current state
+        return _accepted(order_id, existing["kind"], existing["product_id"])
     if kind == "change" and not product_id:
         return {"accepted": False, "product_id": None,
                 "message": "a change order needs the product_id it changes"}
@@ -82,7 +81,11 @@ async def submit_order(
         events.log("order_accepted", order_id=order_id, run_id=run_id, order_kind=kind,
                    product_id=pid, virtual_now=virtual_now)
         _spawn(orders.run(order_id))
-    return {"accepted": True, "product_id": pid,
+    return _accepted(order_id, kind, pid)
+
+
+def _accepted(order_id: str, kind: str, product_id: str) -> dict[str, Any]:
+    return {"accepted": True, "product_id": product_id,
             "message": f"order {order_id} accepted ({kind}); building in the background"}
 
 

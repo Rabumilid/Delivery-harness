@@ -1,0 +1,13 @@
+{
+  "message_id": "msg_3Ufladtd1D7a7dCfy3zvkAM8",
+  "run_id": null,
+  "kind": "call",
+  "sent_at": "2026-12-16T13:46:51.258000+00:00",
+  "deadline": "2026-12-16T13:46:56.258000+00:00",
+  "deadline_ms": 1797428816258,
+  "delivery": 1,
+  "tool": "order_status",
+  "args": {
+    "order_id": "check-order_id"
+  }
+}

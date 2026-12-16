@@ -60,7 +60,9 @@ async def test_contract_roundtrip(front_door):
                     request_text="build", world=WORLD, virtual_now="2026-11-20T09:00:00-05:00")
         a1 = await call(c, "submit_order", **args)
         a2 = await call(c, "submit_order", **args)
-        assert a1["accepted"] and a1["product_id"] == a2["product_id"]
+        await asyncio.sleep(1)  # state moves on in between; the answer must not
+        a2 = await call(c, "submit_order", **args)
+        assert a1["accepted"] and a1 == a2
         st = await call(c, "order_status", order_id="o1")
         assert st["state"] in {"queued", "discovering", "building", "testing", "deploying",
                                "live", "failed"}

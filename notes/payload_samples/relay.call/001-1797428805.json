@@ -1,0 +1,24 @@
+{
+  "message_id": "msg_ArXM0K-VZ4JiwwR_jd9lTON5",
+  "run_id": null,
+  "kind": "call",
+  "sent_at": "2026-12-16T13:46:45.208000+00:00",
+  "deadline": "2026-12-16T13:46:55.208000+00:00",
+  "deadline_ms": 1797428815208,
+  "delivery": 1,
+  "tool": "submit_order",
+  "args": {
+    "kind": "new_product",
+    "world": {
+      "mcp_url": "check-mcp_url",
+      "app_token": "***",
+      "expires_at": "2026-01-05T08:00:00+00:00",
+      "factory_token": "***"
+    },
+    "run_id": "check-run_id",
+    "order_id": "check-order_id",
+    "client_name": "check-client_name",
+    "virtual_now": "2026-01-05T08:00:00+00:00",
+    "request_text": "check-request_text"
+  }
+}

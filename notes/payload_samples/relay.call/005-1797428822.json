@@ -1,0 +1,17 @@
+{
+  "message_id": "msg_h7hKWzfpljQQmLS7lztN1Ivj",
+  "run_id": null,
+  "kind": "call",
+  "sent_at": "2026-12-16T13:47:01.557000+00:00",
+  "deadline": "2026-12-16T13:48:01.557000+00:00",
+  "deadline_ms": 1797428881557,
+  "delivery": 1,
+  "tool": "deliver",
+  "args": {
+    "kind": "check-kind",
+    "payload": {},
+    "product_id": "hrd-check-order_id",
+    "request_id": "check-request_id",
+    "virtual_now": "2026-01-05T08:00:00+00:00"
+  }
+}
