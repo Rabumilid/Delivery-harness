@@ -1,5 +1,6 @@
 """Refund desk end to end: door -> router -> app process -> fake Halden world."""
 import asyncio
+from pathlib import Path
 import base64
 import json
 import time
@@ -39,6 +40,7 @@ SEED = {
         "HT-503": _order("HT-503", 18000, "2026-12-04"),
         "HT-CHG": _order("HT-CHG", 18000, "2026-12-04"),
         "HT-PRE": _order("HT-PRE", 18000, "2026-12-04"),
+        "HT-LATE": _order("HT-LATE", 16000, "2026-11-04"),
     },
     "tickets": {
         "T-E1": _ticket("T-E1", "The Ridgeline Tent is unused, still in the box. Refund please."),
@@ -55,6 +57,8 @@ SEED = {
                          created="2026-12-14T15:00:00-05:00"),
         "T-PRE": _ticket("T-PRE", "The Ridgeline Tent is unused, still in the box. Refund please.",
                          created="2026-12-14T10:00:00-05:00"),
+        "T-LATE": _ticket("T-LATE", "The Ridgeline Tent is unused. I'd like store credit please.",
+                          created="2026-12-14T15:00:00-05:00"),
     },
     "out_of_stock": ["HT-E4-L1"],
 }
@@ -226,3 +230,14 @@ async def test_change_order_policy_v2_by_ticket_time(desk):
     s = await _admin(desk["world"], "/admin/calls")
     assert [e["result"]["amount"] for e in effects(s, "payments_refund", "T-PRE:")] == [17200]
     assert all(":v1" in e["key"] for e in effects(s, "payments_refund", "T-PRE:"))
+    # v2 late credit: (160.00 - 8.00 label) x 1.10 = 167.20 (above the new $150 limit -> approval)
+    r = await deliver(desk, "late", "T-LATE", "HT-LATE", now="2026-12-14T15:00:00-05:00")
+    s = await _admin(desk["world"], "/admin/calls")
+    amounts = [e["result"].get("amount") for e in effects(s, "payments_credit", "T-LATE")] + \
+        [s["halden"]["approvals"][e["result"]["approval_id"]]["amount"]
+         for e in effects(s, "teamchat_request_approval", "T-LATE")]
+    assert 16720 in amounts, (r, amounts)
+    # the change shipped without restarting the front door, and was reported live
+    ev = Path(desk["env"]["HARNESS_EVENTS"]).read_text()
+    assert ev.count('"front_door_start"') == 1
+    assert '"route_switch"' in ev and '"action":"report_change_live"' in ev.replace(" ", "")
