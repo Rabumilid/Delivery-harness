@@ -47,7 +47,7 @@ DISPUTE = [r"\bchargeback", r"charge back", r"\bdispute (the|this|a)? ?(charge|p
 DOA = [r"arrived (damaged|broken|cracked|smashed|torn)", r"damaged (on|in) (arrival|transit|shipping)",
        r"(box|package|parcel) was (crushed|damaged)", r"came (broken|damaged|cracked)",
        r"broken (when|on) (it )?arriv"]
-WRONG = [r"wrong (item|size|colou?r|product|one)", r"not what i ordered", r"sent me (the |a )?wrong",
+WRONG = [r"(sent|shipped|got|received|delivered)( me)? (the |a )?wrong (item|size|colou?r|product|one)", r"wrong (item|product) (was )?(sent|shipped|delivered|arrived)", r"not what i ordered", r"sent me (the |a )?wrong",
          r"received (a |the )?different", r"instead of (the|my) "]
 DEFECT = [r"\bdefect", r"stopped working", r"(doesn'?t|does not|won'?t|will not) (work|turn on|inflate|zip|close|hold)",
           r"\bbroke\b", r"\bbroken\b", r"\bfaulty\b", r"\bmalfunction", r"fell apart", r"seam (split|ripped|came)",

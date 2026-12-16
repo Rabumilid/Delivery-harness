@@ -212,3 +212,8 @@ def test_kit_part_unclear_asks():
 def test_conflicting_condition_still_hands_off():
     p = run("Returning the boots, I wore them twice but they are unused", order(9000, 5, name="Boots"))
     assert p.status == "with_person"
+
+
+def test_live_TK131_wrong_size_is_customer_choice():
+    p = run("Returning the hiking socks from HO-131, unused, wrong size.", order(2400, 8, name="Hiking socks 3-pack"))
+    assert [e.params["amount"] for e in eff(p, "refund")] == [1600]
