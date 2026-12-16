@@ -183,8 +183,6 @@ def decide(facts: Facts, ticket: Ticket, order: Order | None, policy: Policy, no
         return handoff("customer reports a payment dispute or chargeback (R11)", ["R11"], v)
     # R9: need an order number or an email matching the order
     if order is None:
-        if order_lookup_failed:
-            return handoff("order could not be found or read", ["R9"], v)
         body = ("Thanks for getting in touch. To look into your return we need your order number "
                 "or the email address used on the order (policy R9). Please reply with either one.")
         return Plan("handled", "waiting_on_customer",
@@ -200,8 +198,17 @@ def decide(facts: Facts, ticket: Ticket, order: Order | None, policy: Policy, no
     if facts.condition == "unknown":
         return handoff("could not tell the item's condition from the message", [], v)
     lines, parts = match_lines(order, ticket.text)
-    if not lines:
-        return handoff("could not tell which item is being returned", [], v)
+    if not lines:  # ask, take no other action (kit part unclear, several items, none named)
+        kits = [ln for ln in order.lines if ln.kit_parts]
+        what = (f"which part of the {kits[0].name} you are returning "
+                f"({', '.join(p.name for p in kits[0].kit_parts)}), or whether it is the whole kit"
+                if kits else "which item from your order you are returning")
+        return Plan("handled", "waiting_on_customer",
+                    [_reply(f"Thanks for your message. Please tell us {what}, and we will "
+                            "process the return right away."),
+                     Effect("set_status", params={"status": "waiting_on_customer"})],
+                    ["R12"] if kits else [], "asked which item/part is being returned",
+                    policy_version=v)
     if order.delivered_on is None:
         return handoff("order has no delivery date", [], v)
     day = (now.date() - order.delivered_on).days

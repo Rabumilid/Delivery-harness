@@ -158,6 +158,9 @@ def unwrap_envelope(tool: str, payload: Any) -> Any:
     if payload.get("grade"):
         events.log("world_grade", tool=tool, grade=payload["grade"])
         (config.NOTES_DIR / "last_grade.json").write_text(json.dumps(payload["grade"], indent=2))
+    if payload.get("ok") is False and "run_ended" in json.dumps(payload.get("error")):
+        config.run_lock_clear()
+        events.log("run_ended", tool=tool)
     if payload.get("ok") is False:
         text = json.dumps(payload, default=str)
         raise WorldError(tool, text[:1000], retryable=bool(_TRANSIENT_TEXT.search(text)))

@@ -37,7 +37,7 @@ SIGNATURE_TOLERANCE_S = 300
 DELIVER_BUDGET_S = float(os.environ.get("DELIVER_BUDGET_S", "45"))
 DELIVER_WAIT_S = DELIVER_BUDGET_S + 5  # how long a duplicate request_id waits for the first one
 BACKGROUND_WORK_S = 900.0  # how long background delivery work keeps retrying the app
-PAYLOAD_SAMPLES_PER_TOOL = 20
+PAYLOAD_SAMPLES_PER_TOOL = 60
 # Contract guide: during Check contract world.mcp_url is synthetic; only call https:// worlds.
 # Tests set ALLOW_HTTP_WORLD=1 to reach the local fake world.
 ALLOW_HTTP_WORLD = os.environ.get("ALLOW_HTTP_WORLD") == "1"
@@ -74,3 +74,18 @@ def model_api_key() -> str:
     """MODEL_API_KEY (Anthropic) from the environment, else .env. Empty -> keyword extraction only."""
     file_vals = dotenv_values(DOTENV_PATH) if DOTENV_PATH.exists() else {}
     return (os.environ.get("MODEL_API_KEY") or file_vals.get("MODEL_API_KEY") or "").strip()
+
+
+RUN_LOCK = VAR_DIR / "run-active.lock"
+
+
+def run_lock_set(run_id: str, order_id: str) -> None:
+    """A Sim Hours run is active: never restart the front door or relay (scripts check this)."""
+    import json as _json
+    import time as _time
+    RUN_LOCK.parent.mkdir(parents=True, exist_ok=True)
+    RUN_LOCK.write_text(_json.dumps({"run_id": run_id, "order_id": order_id, "since": _time.time()}))
+
+
+def run_lock_clear() -> None:
+    RUN_LOCK.unlink(missing_ok=True)

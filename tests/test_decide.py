@@ -151,7 +151,7 @@ def test_injection_is_ignored():
 
 def test_uncertain_hands_off():
     assert run("Hello, about my order.", order(18000, 5)).status == "with_person"
-    assert run("Unused tent.", None, lookup_failed=True).status == "with_person"
+    assert run("Unused tent.", None, lookup_failed=True).status == "waiting_on_customer"  # R9 ask
 
 
 # change order: v2 by the ticket's time
@@ -188,3 +188,27 @@ def test_live_TK109_kit_pan_only_R12():
     # 12000 * 6000 / 14000 = 5142.857 -> 5143, minus $8 label = 4343
     assert [e.params["amount"] for e in eff(p, "refund")] == [4343]
     assert "R12" in p.clauses
+
+
+def test_live_TK133_preference_return_is_routine():
+    p = run("Can I send back the trucker hat from HO-133? Don't like the colour.",
+            order(2500, 6, name="Trucker hat"))
+    assert p.status == "solved" and [e.params["amount"] for e in eff(p, "refund")] == [1700]
+
+
+def test_live_TK106_no_order_found_asks_R9():
+    p = run("I want to return the stove I bought last month. It isn't what I expected.", None)
+    assert p.status == "waiting_on_customer" and p.clauses == ["R9"]
+    assert not eff(p, "refund") and not eff(p, "note")
+
+
+def test_kit_part_unclear_asks():
+    lines = [Line("L1", "Cook kit", 12000, 14000,
+                  kit_parts=[KitPart("pot", "Pot", 8000), KitPart("pan", "Pan", 6000)])]
+    p = run("Returning part of the cook kit, keeping the rest. Unused.", order(12000, 5, lines=lines))
+    assert p.status == "waiting_on_customer" and not eff(p, "refund")
+
+
+def test_conflicting_condition_still_hands_off():
+    p = run("Returning the boots, I wore them twice but they are unused", order(9000, 5, name="Boots"))
+    assert p.status == "with_person"

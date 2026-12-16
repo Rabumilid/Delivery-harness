@@ -15,7 +15,7 @@ from typing import Any
 
 from app import policy as policy_mod
 from app import worldapi as api
-from app.decide import Effect, Plan, Ticket, decide, handoff, money
+from app.decide import Effect, Order, Plan, Ticket, decide, handoff, money
 from app.extract import extract
 from app.model_extract import merge, model_labels
 from harness import events, store
@@ -31,6 +31,28 @@ def _key(product: str, ticket_id: str) -> str:
     return f"{product}:{ticket_id}"
 
 
+READ_S = 45.0             # reads retry transient errors (503, timeout, connection) up to ~45 s
+RETRY_EVERY_S = 20.0
+RETRY_BUDGET_S = 8 * 60.0  # then the ticket is genuinely unreadable: hand to a person
+
+
+class ReadFailed(Exception):
+    """A read failed after its retries: answer deferred and finish the ticket later."""
+
+
+def _is_unknown(e: WorldError) -> bool:
+    return bool(re.search(r"_unknown|not found|no such", e.message, re.I))
+
+
+def _words(s: str) -> set[str]:
+    return {w for w in "".join(c.lower() if c.isalnum() else " " for c in s).split() if len(w) >= 4}
+
+
+async def _get_order(w: WorldClient, order_id: str) -> Order:
+    return api.parse_order(await api.call(w, "payments_get_order", deadline_s=READ_S,
+                                          order_id=order_id))
+
+
 def _claim(tkey: str, product: str, ticket_id: str) -> tuple[str, dict[str, Any] | None]:
     now = time.time()
     with store.tx() as c:
@@ -40,6 +62,9 @@ def _claim(tkey: str, product: str, ticket_id: str) -> tuple[str, dict[str, Any]
                       "updated) VALUES (?,?,?,?,?,?)", (tkey, product, ticket_id, "deciding", now, now))
             return "new", None
         r = dict(r)
+        if r["state"] == "retry":
+            c.execute("UPDATE decisions SET state='deciding', updated=? WHERE ticket_key=?", (now, tkey))
+            return "new", r
         if r["state"] in ("deciding", "executing") and now - r["updated"] > STALE_S:
             c.execute("UPDATE decisions SET updated=? WHERE ticket_key=?", (now, tkey))
             return "resume", r
@@ -146,6 +171,16 @@ async def _failure_handoff(w: WorldClient, ctx: dict[str, Any], why: str, moved:
 
 # ------------------------------------------------------------------ ticket.created
 
+_retry_started: dict[str, float] = {}
+_bg: set = set()
+
+
+async def _retry_later(product: str, payload: dict[str, Any], virtual_now: str) -> None:
+    await asyncio.sleep(RETRY_EVERY_S)
+    res = await handle_ticket(product, payload, virtual_now)
+    events.log("ticket_retry_done", ticket=_key(product, str(payload.get("ticket_id"))),
+               status=res.get("status"), summary=str(res.get("summary"))[:200])
+
 async def handle_ticket(product: str, payload: dict[str, Any], virtual_now: str) -> dict[str, Any]:
     ticket_id = str(payload.get("ticket_id") or "")
     if not ticket_id:
@@ -178,6 +213,19 @@ async def handle_ticket(product: str, payload: dict[str, Any], virtual_now: str)
                   policy_version=plan.policy_version, summary=plan.summary,
                   facts_json=json.dumps({"ctx": ctx}, default=str))
         return await _execute(w, tkey, ctx, plan)
+    except ReadFailed as e:
+        first = _retry_started.setdefault(tkey, time.monotonic())
+        if time.monotonic() - first < RETRY_BUDGET_S:
+            _save(tkey, state="retry", status="deferred", summary=f"read failed, retrying: {e}"[:500])
+            events.log("ticket_retry_queued", ticket=tkey, error=str(e)[:300])
+            _bg.add(t := asyncio.create_task(_retry_later(product, payload, virtual_now)))
+            t.add_done_callback(_bg.discard)
+            return {"status": "deferred", "summary": f"reading the order failed for now; will finish shortly ({str(e)[:120]})"}
+        events.log("ticket_retry_exhausted", ticket=tkey, error=str(e)[:300], level="ERROR")
+        await _failure_handoff(w, ctx, f"could not read data after retries: {str(e)[:150]}", moved=False)
+        summary = "handed to a person: data could not be read after repeated retries"
+        _save(tkey, state="done", status="with_person", summary=summary)
+        return {"status": "handled", "summary": summary}
     except Exception as e:  # never leave a ticket half-handled: hand it to a person
         events.log("ticket_error", ticket=tkey, error=repr(e)[:500], level="ERROR")
         await _failure_handoff(w, ctx, f"unexpected error {type(e).__name__}", moved=False)
@@ -193,9 +241,12 @@ async def _decide(w: WorldClient, product: str, ticket_id: str, tkey: str,
                            "order_id": payload.get("order_id") or None, "version": "v1"}
     policies = policy_mod.versions_for(product)
     try:
-        t = api.parse_ticket(await api.call(w, "helpdesk_get_ticket", ticket_id=ticket_id))
+        t = api.parse_ticket(await api.call(w, "helpdesk_get_ticket", deadline_s=READ_S,
+                                            ticket_id=ticket_id))
     except (WorldError, ValueError) as e:
-        return handoff(f"could not read the ticket ({str(e)[:120]})"), ctx
+        if isinstance(e, WorldError) and _is_unknown(e):
+            return handoff(f"ticket does not exist ({str(e)[:120]})"), ctx
+        raise ReadFailed(f"ticket read: {str(e)[:200]}") from e
     when = t["created_at"] or now
     pol = policy_mod.select(policies, when)
     ctx["version"] = pol.version
@@ -203,39 +254,62 @@ async def _decide(w: WorldClient, product: str, ticket_id: str, tkey: str,
         return Plan("handled", "solved", [], [], f"ticket merged into {t['merged_into']}; nothing to do",
                     policy_version=pol.version), ctx
     facts = merge(extract(t["text"]), await model_labels(t["text"]))
-    email = t["email"] or facts.customer_email
-    order, lookup_failed = None, False
+    email = (t["email"] or facts.customer_email or "").lower() or None
+    order: Order | None = None
     order_id = payload.get("order_id") or t["order_id"] or facts.order_number_text
     try:
         if order_id:
-            order = api.parse_order(await api.call(w, "payments_get_order", order_id=order_id))
-        elif email or t["customer_id"]:
-            found = api.parse_order_list(await api.call(w, "payments_find_orders",
-                                                        customer=t["customer_id"] or email,
-                                                        email=email))
-            if len(found) == 1:
-                oid = found[0].get("order_id") or found[0].get("id")
-                order = api.parse_order(await api.call(w, "payments_get_order", order_id=oid))
-            elif len(found) > 1:
-                return handoff(f"{len(found)} orders match the customer; cannot tell which",
-                               version=pol.version), ctx
-            elif facts.customer_email or t["email"]:
-                lookup_failed = True  # an email was given but matches no order
+            try:
+                order = await _get_order(w, order_id)
+            except WorldError as e:
+                if not _is_unknown(e):
+                    raise
+                events.log("order_unknown", ticket=tkey, order_id=order_id)
+                order_id = None  # a number that is no order: fall back to the email (R9)
+        if order is None and email:  # R9: search by the customer's email, never the customer id
+            found = api.parse_order_list(await api.call(w, "payments_find_orders", deadline_s=READ_S,
+                                                        query=email, email=email))
+            cands = []
+            for f in found:
+                oid = f.get("order_id") or f.get("id")
+                if oid:
+                    o = await _get_order(w, str(oid))
+                    if not o.email or o.email == email:
+                        cands.append(o)
+            if len(cands) > 1:  # pick the order whose item the message names
+                named = [o for o in cands if any(_words(ln.name) & _words(t["text"]) for ln in o.lines)]
+                cands = named if len(named) == 1 else cands
+            if len(cands) == 1:
+                order, order_id = cands[0], cands[0].order_id
+            elif len(cands) > 1:
+                body = ("Thanks for getting in touch. We found more than one order for your email. "
+                        "Please reply with the order number for this return (policy R9).\n\n"
+                        "Halden Trail Support")
+                plan = Plan("handled", "waiting_on_customer",
+                            [Effect("reply", params={"body": body}),
+                             Effect("set_status", params={"status": "waiting_on_customer"})],
+                            ["R9"], f"{len(cands)} orders match the email; asked which (R9)",
+                            policy_version=pol.version)
+                events.log("decision", ticket=tkey, policy=pol.version, outcome=plan.outcome,
+                           status=plan.status, clauses=plan.clauses, summary=plan.summary)
+                return plan, ctx
         if order and email and order.email and email != order.email and not payload.get("order_id") \
                 and not t["order_id"] and not facts.order_number_text:
-            return handoff("email does not match the order", ["R9"], pol.version), ctx
+            order = None  # email does not match the order: treat as not identified (R9 ask)
     except (WorldError, ValueError) as e:
         events.log("order_lookup_failed", ticket=tkey, error=str(e)[:300])
-        order, lookup_failed = None, True
+        raise ReadFailed(f"order lookup: {str(e)[:200]}") from e
     returns = None
     if order:
         ctx["order_id"] = order.order_id
         ctx["customer"] = order.customer_id or order.email or email
         try:
-            returns = api.parse_count(await api.call(w, "helpdesk_customer_returns",
+            returns = api.parse_count(await api.call(w, "helpdesk_customer_returns", deadline_s=READ_S,
                                                      customer=ctx["customer"], days=90))
         except (WorldError, ValueError) as e:
             events.log("returns_lookup_failed", ticket=tkey, error=str(e)[:300])
+            raise ReadFailed(f"returns lookup: {str(e)[:200]}") from e
+    lookup_failed = False
     plan = decide(facts, Ticket(ticket_id, t["text"], email, order_id), order, pol, when, returns,
                   lookup_failed)
     ctx["clauses"] = plan.clauses

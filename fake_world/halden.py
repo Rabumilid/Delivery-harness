@@ -103,10 +103,10 @@ def register(mcp) -> None:
         return {"order": o}
 
     @mcp.tool()
-    async def payments_find_orders(customer: str) -> dict[str, Any]:
-        """Orders by customer id or email."""
-        return {"orders": [{"order_id": o["order_id"]} for o in H["orders"].values()
-                           if customer in (o.get("customer_id"), o.get("email"))]}
+    async def payments_find_orders(query: str) -> dict[str, Any]:
+        """Orders matching a search (real Halden shape: {"order_ids": [...]})."""
+        return {"order_ids": [o["order_id"] for o in H["orders"].values()
+                              if query and query.lower() in (o.get("email") or "").lower()]}
 
     @mcp.tool()
     async def payments_refund(order_id: str, line_id: str, amount: int, idempotency_key: str,

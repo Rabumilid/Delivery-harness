@@ -59,7 +59,8 @@ UNUSED = [r"\bunused\b", r"never (been )?(used|worn|opened)", r"\bunopened\b", r
           r"too (small|big|large|tight|loose|short|long)", r"changed my mind", r"\bnot needed\b",
           r"no longer need", r"original (condition|packaging)", r"brand new", r"\bnew condition",
           r"(don'?t|do not) like (the )?(colou?r|style|look|fit)", r"not my (style|colou?r|taste)",
-          r"never opened", r"wrong size"]
+          r"never opened", r"wrong size", r"(isn'?t|is not|wasn'?t|not) what i expected",
+          r"(don'?t|do not|no longer) need", r"wrong colou?r for me", r"(doesn'?t|does not|didn'?t) suit"]
 MISSING = [r"\bmissing\b", r"without the ", r"lost the ", r"(don'?t|do not) have the ", r"threw away the ",
            r"can'?t find the ", r"no longer have the "]
 GIFT = [r"\b(was|were) (a )?gift", r"received (it |this )?as a (gift|present)", r"\bgift receipt",
@@ -91,10 +92,18 @@ def extract(text: str) -> Facts:
                 cond = name
             elif {cond, name} == {"used", "unused"}:
                 cond = "conflict"  # says both: do not guess
-    if cond == "conflict":
+    conflict = cond == "conflict"
+    if conflict:
         cond = "unknown"
     if f.missing_parts and cond in (None, "unused"):
         cond = "incomplete"
+    # P3: a return with no sign of wear, use, defect, damage, wrong item or missing parts is a
+    # normal unused return (too big, changed my mind, don't like the colour...).
+    if cond is None and not conflict and re.search(
+            r"\breturn|send (it |them )?back|sending (it |them )?back|refund|money back|exchange|"
+            r"store credit|swap|cash back", t, re.I):
+        cond = "unused"
+        f.signals.append("default_unused:return request without wear/defect signals")
     f.condition = cond or "unknown"
     if re.search(r"\bexchange|swap|different size|another size", t, re.I):
         f.intent = "exchange"

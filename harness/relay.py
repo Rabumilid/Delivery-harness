@@ -198,6 +198,7 @@ async def _poller(n: int, url: str, key: str) -> None:
         except Exception as e:
             _status.update(errors=_status["errors"] + 1)
             events.log("relay_poller_error", poller=n, error=repr(e)[:500])
+            events.log("relay_reconnect", poller=n, backoff_s=backoff, level="WARNING")
             await asyncio.sleep(backoff)
             backoff = min(backoff * 2, 30)
 

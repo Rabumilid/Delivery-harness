@@ -85,6 +85,8 @@ async def submit_order(
     if new:
         events.log("order_accepted", order_id=order_id, run_id=run_id, order_kind=kind,
                    product_id=pid, virtual_now=virtual_now)
+        if kind != "change" and config.world_url_ok((world or {}).get("mcp_url")):
+            config.run_lock_set(run_id or "", order_id)
         _spawn(orders.run(order_id))
     return _accepted(order_id, kind, pid)
 
