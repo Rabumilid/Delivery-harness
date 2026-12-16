@@ -109,6 +109,12 @@ class WorldClient:
             r = await self._client.call_tool(tool, args)  # type: ignore[union-attr]
             payload = _result_payload(r)
             if r.is_error:
+                try:  # run_ended (with the grade) can arrive as an MCP error result too
+                    parsed = json.loads(payload) if isinstance(payload, str) else payload
+                    if isinstance(parsed, dict) and "ok" in parsed:
+                        unwrap_envelope(tool, parsed)
+                except (ValueError, TypeError):
+                    pass
                 text = payload if isinstance(payload, str) else json.dumps(payload)
                 raise WorldError(tool, text[:1000], retryable=bool(_TRANSIENT_TEXT.search(text)))
             return unwrap_envelope(tool, payload)

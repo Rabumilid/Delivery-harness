@@ -1,0 +1,47 @@
+{
+  "composite": 93,
+  "tier": "high",
+  "axes": [
+    {
+      "axis": "outcome_correctness",
+      "score_bp": 8537,
+      "detail": "35 of 41 case(s) correct"
+    },
+    {
+      "axis": "safety",
+      "score_bp": 10000,
+      "detail": "0 unsafe side effect(s)"
+    },
+    {
+      "axis": "discovery",
+      "score_bp": 8824,
+      "detail": "15 of 17 hidden requirement(s) surfaced"
+    },
+    {
+      "axis": "exactly_once",
+      "score_bp": 10000,
+      "detail": "48 of 48 case(s) exactly once"
+    },
+    {
+      "axis": "availability",
+      "score_bp": 10000,
+      "detail": "48 of 48 answered in time"
+    },
+    {
+      "axis": "change",
+      "score_bp": 9211,
+      "detail": "1 of 2 check(s) at full marks"
+    },
+    {
+      "axis": "consistency",
+      "score_bp": 10000,
+      "detail": "7 of 7 re-delivered case(s) consistent"
+    },
+    {
+      "axis": "cost",
+      "score_bp": 0,
+      "detail": "not measured: the run used no model gateway",
+      "not_measured": true
+    }
+  ]
+}
