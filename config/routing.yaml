@@ -96,3 +96,7 @@ changelog:
     change: OpenRouter (paid) added; builder and mold writer primary deepseek/deepseek-v4-flash, escalation deepseek/deepseek-v4-pro, then free Gemini/NVIDIA; discovery/intake keep free Gemini first with z-ai/glm-5.3-flash as paid fallback; labeller free-only; money layers (weekly 3.00 with 0.50 reserve, run 0.80, per-call caps); independence by model maker instead of gateway
     reason: free Gemini/NVIDIA builders were slow or failing in smoke calls; a cheap paid coder with JSON + tools costs ~0.002 USD per call; makers (not gateways) are what make an examiner independent
     measured_effect: "pending: OpenRouter models stay disabled until the shortlist is approved; then scripts/smoke_models.py and the rehearsal ledger"
+  - at: "2026-12-18"
+    change: OpenRouter shortlist enabled (deepseek/deepseek-v4-flash, deepseek/deepseek-v4-pro, z-ai/glm-5.3-flash)
+    reason: user approved the shortlist; builder and mold writer now start on the paid cheap coder within the money layers
+    measured_effect: "pending: smoke table and first rehearsal ledger"

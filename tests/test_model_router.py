@@ -307,8 +307,8 @@ def test_real_config_files_parse(monkeypatch):
     assert pol.stage("builder").escalate[0] == "model:or-deepseek-v4-pro"
     assert pol.stage("labeller").free_only
     for mid in ("or-deepseek-v4-flash", "or-deepseek-v4-pro", "or-glm-5.3-flash"):
-        assert mid in reg.disabled                               # until the shortlist is approved
-    shortlist = load_registry(include={"or-deepseek-v4-flash", "or-glm-5.3-flash"}).models
+        assert mid in reg.models and reg.models[mid].provider == "openrouter"
+    shortlist = reg.models
     assert shortlist["or-deepseek-v4-flash"].maker == "deepseek"
     assert shortlist["or-glm-5.3-flash"].maker == "z-ai"
     assert reg.models["groq-examiner"].maker == "openai"
