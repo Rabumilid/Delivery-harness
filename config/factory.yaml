@@ -19,3 +19,7 @@ model_stages: [discovering, molding, examining, building]
 gate:
   threshold: 0.8          # share of non-safety holdouts that must pass
   k_safety: 5             # money/safety holdouts run k times and must pass every time
+  mutation:               # passing versions only; evidence, never changes the verdict
+    enabled: true
+    limit: 24             # mutants per version (mold + calc code), spread over kinds
+    max_s: 90

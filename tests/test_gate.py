@@ -127,3 +127,22 @@ async def test_safety_smoke_runs_clean_on_unknown_items(env):
     from datetime import datetime, timezone
     problems = await gate.safety_smoke(pack, tools, man, "claims-desk", datetime.now(timezone.utc))
     assert problems == []                              # no device -> no cap -> no money: kernel holds
+
+
+async def test_passing_version_gets_a_mutation_record(env):
+    run, tmp = env
+    r = await run(GOOD)
+    assert r.outputs["verdict"] == "pass"
+    mut = json.loads((tmp / "checks" / "claims-desk-checks" / "gate" / "mutations-1.0.0.json").read_text())
+    assert mut["n"] >= 10 and mut["valid"] >= 8
+    kinds = {m["kind"] for m in mut["mutants"]}
+    assert {"boundary_flip", "constant", "drop_effect"} <= kinds
+    assert mut["killed"] >= 1 and all(m["killed_by"] for m in mut["mutants"] if m["status"] == "killed")
+    assert r.outputs["mutation_kill_rate"] == mut["kill_rate"]
+
+
+def test_calc_mutants_change_the_code():
+    from harness.factory.mutation import calc_mutants
+    src = "def f(a, b):\n    if a <= b:\n        return min(a - 1, b)\n    return 2\n"
+    ms = calc_mutants(src)
+    assert {m.kind for m in ms} == {"boundary_flip", "constant", "drop_deduction", "min_max"}

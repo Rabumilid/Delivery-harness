@@ -225,3 +225,12 @@ def test_literal_and_param_bind_sources_and_text_flags():
     assert _fix_hint("x", "$param.limit", set(), params) is None             # dated: never frozen
     d = coerce_mold_output({"mold": {"replies": {"effect": "r", "sign_off": False}, "rules": [{"id": "a"}]}})
     assert d["mold"]["replies"]["sign_off"] == ""
+
+
+def test_flat_dotted_bind_keys_are_nested():
+    d = coerce_mold_output({"mold": {"rules": [{"id": "a"}]},
+                            "bind": {"skip.ship_date": "$snap.sub.next", "skip.sub_id": "$snap.sub.id",
+                                     "post": {"channel": "#x"}}})
+    assert d["bind"] == {"skip": {"ship_date": "$snap.sub.next", "sub_id": "$snap.sub.id"}, "post": {"channel": "#x"}}
+    from harness.factory.agents.manifest_gen import _fix_hint
+    assert _fix_hint("subject", "Credit for $snap.customer.id", set(), {}) is None

@@ -78,6 +78,8 @@ def _fix_hint(arg: str, src: Any, given: set[str], params: Any) -> Any:
         return None
     if isinstance(src, list):
         return None
+    if isinstance(src, str) and "$" in src and not src.startswith("$"):
+        return None                                # text with a $source inside: templates do that
     if not (isinstance(src, str) and src.startswith("$")):
         return src
     key = src[1:].strip("{}")
@@ -103,7 +105,7 @@ def _fix_hint(arg: str, src: Any, given: set[str], params: Any) -> Any:
 def _cap_path(v: Any) -> str:
     """caps.<effect> as a plain snapshot path ("$snap.x.y", {"path": "x.y"} -> "x.y")."""
     if isinstance(v, dict):
-        v = v.get("path") or v.get("cap") or ""
+        v = v.get("path") or v.get("cap") or next((x for x in v.values() if isinstance(x, str)), "")
     if not isinstance(v, str):
         return ""
     v = v.strip()
@@ -129,6 +131,8 @@ def _auto(arg: str, t: ToolProfile, role: str, money: bool, entities: set[str],
         return "$amount"
     if money and LINE_ARG.match(arg):
         return "$line"
+    if (approval or role.startswith("approval.")) and SUBJECT_ARG.search(arg) and arg in t.text_args:
+        return "$subject"                      # the approval's rendered subject (also when it looks like an id)
     ent = t.id_args.get(arg)
     if ent:
         if ent in entities:
@@ -185,7 +189,9 @@ def build_manifest(mold: Mold, prof: WorldProfile, hints: dict[str, dict[str, An
         approval = bool(mold.approvals and name == mold.approvals.effect)
         money = bool(t.money or e.money) and not approval     # asking moves no money
         given = supplied.get(name, set())
-        hint = {a: _fix_hint(a, v, given, pnames) for a, v in dict((hints or {}).get(name) or {}).items()}
+        raw = dict((hints or {}).get(t.name) or {}) if name != t.name else {}     # keyed by tool name
+        raw.update(dict((hints or {}).get(name) or {}))
+        hint = {a: _fix_hint(a, v, given, pnames) for a, v in raw.items()}
         props, required = _props(t)
         args: dict[str, Any] = {}
         for a in props:

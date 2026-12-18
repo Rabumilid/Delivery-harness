@@ -103,12 +103,38 @@ def _shape(d: Any) -> None:
     # other schema errors are not fatal here: they go to the repair pass as a precise list
 
 
+def _validate_scalars(mold_dict: dict[str, Any], rounds: int = 3) -> Mold:
+    """Validates; where the schema wants text and got a plain number/bool, writes it as text and
+    retries (a model's 4 or true for "4" or "true" is not worth a paid repair call)."""
+    for _ in range(rounds):
+        try:
+            return Mold.model_validate(mold_dict)
+        except ValidationError as e:
+            fixed = False
+            for err in e.errors():
+                if err.get("type") != "string_type" or not isinstance(err.get("input"), (bool, int, float)):
+                    continue
+                node: Any = mold_dict
+                loc = list(err.get("loc") or ())
+                try:
+                    for k in loc[:-1]:
+                        node = node[k]
+                    v = node[loc[-1]]
+                    node[loc[-1]] = str(v).lower() if isinstance(v, bool) else str(v)
+                    fixed = True
+                except (KeyError, IndexError, TypeError):
+                    continue
+            if not fixed:
+                raise
+    return Mold.model_validate(mold_dict)
+
+
 def _evaluate(d: dict[str, Any], prof) -> tuple[Mold | None, dict[str, Any], list[str]]:
     coerce_mold_output(d)
     notes = fix_near_names(d["mold"]) if isinstance(d.get("mold"), dict) else []
     mold_dict = d.get("mold") or {}
     try:
-        m0 = Mold.model_validate(mold_dict)
+        m0 = _validate_scalars(mold_dict)
         man, man_issues = build_manifest(m0, prof, d.get("bind") or {}, d.get("caps") or {})
     except ValidationError as e:
         return None, {}, schema_issues(e)

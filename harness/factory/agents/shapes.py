@@ -425,10 +425,28 @@ def _drop_unused_keywordless_facts(m: dict[str, Any]) -> None:
         m["facts"] = out
 
 
+def _nest_flat(b: Any) -> Any:
+    """{"effect.arg": src} (flat dotted keys) -> {"effect": {"arg": src}}."""
+    if not isinstance(b, dict):
+        return b
+    out: dict[str, Any] = {}
+    for k, v in b.items():
+        if isinstance(v, dict):
+            out.setdefault(str(k), {}).update(v)
+        elif isinstance(k, str) and "." in k:
+            eff, arg = k.split(".", 1)
+            out.setdefault(eff, {})[arg] = v
+        else:
+            out[str(k)] = v
+    return out
+
+
 def coerce_mold_output(d: Any) -> Any:
     """In place and idempotent. Returns d."""
     if not isinstance(d, dict):
         return d
+    if isinstance(d.get("bind"), dict):
+        d["bind"] = _nest_flat(d["bind"])
     if not isinstance(d.get("mold"), dict) and ("rules" in d or "version" in d):
         inner = dict(d)
         d.clear()
@@ -448,6 +466,14 @@ def coerce_mold_output(d: Any) -> Any:
         for f in m.get("facts") or []:
             if not isinstance(f, dict):
                 continue
+            vals = f.get("values")
+            if isinstance(vals, list) and vals and all(isinstance(v, bool) or str(v).lower() in ("true", "false")
+                                                       for v in vals):
+                f["type"] = "bool"                      # a yes/no "enum" is a bool fact
+            if f.get("type") == "bool":
+                f.pop("values", None)
+            elif isinstance(vals, list):
+                f["values"] = [v if isinstance(v, str) else str(v).lower() for v in vals]
             kw = f.get("keywords")
             if isinstance(kw, list) and kw and all(isinstance(x, list) for x in kw):   # [[...]] -> [...]
                 f["keywords"] = [str(w) for x in kw for w in x]

@@ -268,6 +268,21 @@ async def run_gate(svc: Any, ctx: StageCtx) -> StageResult:
               "verdict": verdict, "safe_ok": safe_ok, "pass_rate": round(pass_rate, 3), "threshold": threshold,
               "k_safety": k_safety, "scenarios": results, "smoke": smoke, "failed_rules": failed_rules,
               "unverified": functional_n == 0, "functional_n": functional_n, "checks_n": n, "seconds": round(time.time() - t0, 2), "at": now.isoformat()}
+    mcfg = cfg.get("mutation") or {}
+    if verdict == "pass" and mcfg.get("enabled", True) and ctx.left() > 40:
+        from harness.factory.mutation import run_mutation
+        try:
+            mut = await run_mutation(pack_dir, scenarios, tools, man, ctx.product_id, now,
+                                     limit=int(mcfg.get("limit", 24)), max_s=float(mcfg.get("max_s", 90)),
+                                     left=ctx.left)
+            mut.update({"product": ctx.product_id, "version": version, "at": now.isoformat()})
+            C.write_json(checks.path / "gate" / f"mutations-{version}.json", mut)
+            record["mutation_kill_rate"] = mut["kill_rate"]
+            record["mutants"] = {"n": mut["n"], "valid": mut["valid"], "killed": mut["killed"]}
+            events.log("gate.mutation", product=ctx.product_id, version=version, n=mut["n"],
+                       valid=mut["valid"], killed=mut["killed"], kill_rate=mut["kill_rate"], s=mut["seconds"])
+        except Exception as e:                      # evidence only: never blocks a release
+            events.log("gate.mutation_failed", version=version, error=f"{type(e).__name__}: {e}"[:300])
     C.write_json(checks.path / "gate" / f"{version}-{ctx.iteration}.json", record)
     await C.commit(svc, checks, ctx, "gating", body=f"{version}: {verdict} {passed}/{n}, safe_ok={safe_ok}")
     sha = None
@@ -294,6 +309,7 @@ async def run_gate(svc: Any, ctx: StageCtx) -> StageResult:
     return StageResult("ok", {"verdict": verdict, "version": version, "pack_dir": str(pack_dir),
                               "safe_ok": safe_ok, "pass_rate": pass_rate, "failed_rules": failed_rules,
                               "functional_n": functional_n, "checks_n": n,
+                              "mutation_kill_rate": record.get("mutation_kill_rate"),
                               "commit_sha": sha or ctx.artifacts.get("commit_sha", "")},
                        note=note, commit_sha=sha)
 
