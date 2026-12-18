@@ -99,3 +99,13 @@ def fake_world(isolated_env):
            "app_token": "app-secret-token-2", "expires_at": "2026-12-17T00:00:00Z"}
     proc.terminate()
     proc.wait(5)
+
+
+# Tests that start real front-door / fake-world processes are end-to-end and slow.
+_SLOW_FIXTURES = {"front_door", "fake_world"}
+
+
+def pytest_collection_modifyitems(config, items):
+    for item in items:
+        if _SLOW_FIXTURES & set(getattr(item, "fixturenames", ())):
+            item.add_marker(pytest.mark.slow)

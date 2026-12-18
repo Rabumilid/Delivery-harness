@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import re
 import time
 from datetime import datetime
@@ -312,6 +313,7 @@ async def _decide(w: WorldClient, product: str, ticket_id: str, tkey: str,
     lookup_failed = False
     plan = decide(facts, Ticket(ticket_id, t["text"], email, order_id), order, pol, when, returns,
                   lookup_failed)
+    plan.summary = f"{plan.summary} · v{os.environ.get('APP_VERSION', 'dev')}"  # version attribution
     ctx["clauses"] = plan.clauses
     events.log("decision", ticket=tkey, policy=pol.version, outcome=plan.outcome, status=plan.status,
                clauses=plan.clauses, summary=plan.summary, signals=facts.signals,

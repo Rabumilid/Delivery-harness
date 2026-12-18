@@ -111,7 +111,7 @@ rules:
       - {reply: error_refund, vars: {item: {calc: error_refund, key: item}, what: {calc: error_refund, key: what}, base: {calc: error_refund, key: base}, ship_text: {calc: error_refund, key: ship_text}}}
       - {status: solved}
     cite: [R3, R5]
-    summary: "refund for a defective item, replacement declined (R3, R5)"
+    summary: "refund {money_total:money} ({cites}) defective, replacement declined"
     source: "policy R3, R5"
   - id: R5-refund
     priority: 75
@@ -122,7 +122,7 @@ rules:
       - {reply: error_refund, vars: {item: {calc: error_refund, key: item}, what: {calc: error_refund, key: what}, base: {calc: error_refund, key: base}, ship_text: {calc: error_refund, key: ship_text}}}
       - {status: solved}
     cite: [R5]
-    summary: "refund: damaged on arrival or wrong item (R5)"
+    summary: "refund {money_total:money} ({cites}) damaged on arrival or wrong item"
     source: "policy R5"
   - {id: R4, priority: 80, when: {calc: final_sale, key: hit, eq: true}, then: [{reply: decline_final_sale, vars: {names: {calc: final_sale, key: names}}}, {status: solved}], cite: [R4], summary: "declined: final sale (R4), day {day}", source: "policy R4"}
   - {id: R1R2-used, priority: 81, when: {fact: condition, eq: used}, then: [{reply: decline_used}, {status: solved}], cite: [R1, R2], summary: "declined: item used (R1/R2), day {day}", source: "policy R1, R2"}
@@ -149,10 +149,10 @@ rules:
       - {reply: money_issued, vars: {total: {calc: unused_amounts, key: total}, names: {calc: unused_amounts, key: names}, what_money: {lit: store credit}}}
       - {status: solved}
     cite: [R2, R8]
-    summary: "store credit, late gift return (day {day})"
+    summary: "store credit {money_total:money} ({cites}) day {day}, late gift return"
     source: "policy R2, R8"
-  - {id: R2-credit-late, priority: 103, when: {var: late, eq: true}, then: *credit, cite: [R2], summary: "store credit, day {day}", source: "policy R2"}
-  - {id: R8-credit-gift, priority: 104, when: {var: gift, eq: true}, then: *credit, cite: [R8], summary: "store credit for a gift recipient (day {day})", source: "policy R8"}
+  - {id: R2-credit-late, priority: 103, when: {var: late, eq: true}, then: *credit, cite: [R2], summary: "store credit {money_total:money} ({cites}) day {day}", source: "policy R2"}
+  - {id: R8-credit-gift, priority: 104, when: {var: gift, eq: true}, then: *credit, cite: [R8], summary: "store credit {money_total:money} ({cites}) day {day}, gift recipient", source: "policy R8"}
   - id: R1-refund
     priority: 105
     then:
@@ -161,7 +161,7 @@ rules:
       - {reply: money_issued, vars: {total: {calc: unused_amounts, key: total}, names: {calc: unused_amounts, key: names}, what_money: {lit: refund to your original payment method}}}
       - {status: solved}
     cite: [R1]
-    summary: "refund (day {day})"
+    summary: "refund {money_total:money} ({cites}) day {day}"
     source: "policy R1, R5, R6"
 webhooks:
   - {type: approval.decided, handler: approval_decided}

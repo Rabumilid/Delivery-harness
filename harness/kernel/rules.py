@@ -367,7 +367,7 @@ class Engine:
                 it, e = over[0]
                 fallback = [self._approval_request(ctx, it, e)] + fallback
         all_cites = self._cites(cites, main_cites)
-        summary = self._summary(ctx, rule, all_cites)
+        summary = self._summary(ctx, rule, all_cites, b.effects)
         over = self._over_limit(ctx, b.money_items)
         if len(over) > (self.mold.approvals.max_lines_above if self.mold.approvals else 0):
             return self.handoff_plan(ctx, "more than one line needs approval", all_cites, version,
@@ -389,13 +389,23 @@ class Engine:
         return Plan("handled", b.status or "solved", b.effects, all_cites, summary,
                     fallback=fallback, policy_version=version, rule_id=rule.id)
 
-    def _summary(self, ctx: Ctx, rule: RuleDef, cites: list[str]) -> str:
-        if not rule.summary:
-            return f"{rule.id} ({', '.join(cites)})"
+    def _summary(self, ctx: Ctx, rule: RuleDef, cites: list[str],
+                 effects: list[Effect] | None = None) -> str:
+        """Rule summary template. Placeholders: {cites}, {money_action}, {money_total:money}
+        (sum of the plan's money effects, integer cents) plus derive vars, params, snapshot.
+        A money plan without a template gets "<action> <$total> (<cites>)": never raw cents."""
+        moneys = [e for e in (effects or []) if isinstance(e.params.get("amount"), int)
+                  and not isinstance(e.params.get("amount"), bool) and e.action != "request_approval"]
+        local: dict[str, Any] = {"cites": ", ".join(cites)}
+        if moneys:
+            local["money_action"] = moneys[0].action
+            local["money_total"] = sum(e.params["amount"] for e in moneys)
+        tpl = rule.summary or ("{money_action} {money_total:money} ({cites})" if moneys
+                               else f"{rule.id} ({{cites}})")
         try:
-            return _FMT.vformat(rule.summary, (), _Safe({"cites": ", ".join(cites)}, ctx, self))
+            return _FMT.vformat(tpl, (), _Safe(local, ctx, self))
         except Exception:
-            return rule.summary
+            return rule.summary or f"{rule.id} ({', '.join(cites)})"
 
     def _over_limit(self, ctx: Ctx, items: list[tuple[dict, Effect]]) -> list[tuple[dict, Effect]]:
         ap = self.mold.approvals

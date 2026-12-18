@@ -9,6 +9,8 @@ import pytest
 
 from tests.conftest import _serve
 
+pytestmark = pytest.mark.slow  # real relay timing: unacked return, poll collisions
+
 KEY = "swrelay.v1.fake-key"
 
 
