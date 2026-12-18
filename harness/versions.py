@@ -1,6 +1,8 @@
 """Start app versions as separate uvicorn processes on their own ports; health-check them."""
 from __future__ import annotations
 
+from pathlib import Path
+
 import asyncio
 import os
 import socket
@@ -39,8 +41,10 @@ async def health(port: int, timeout: float = 2.0) -> dict | None:
         return None
 
 
-async def start(product_id: str, version: str, wait_s: float = 30.0) -> int:
-    """Start (or reuse) a version process; return its port once healthy."""
+async def start(product_id: str, version: str, wait_s: float = 30.0, *,
+                pack_dir: "Path | str | None" = None, extra_env: dict | None = None) -> int:
+    """Start (or reuse) a version process; return its port once healthy. With pack_dir the process
+    is the generic kernel server running that domain pack; without it, the Halden app."""
     row = store.query_one("SELECT port FROM versions WHERE product_id=? AND version=?",
                           (product_id, version))
     if row:
@@ -50,10 +54,15 @@ async def start(product_id: str, version: str, wait_s: float = 30.0) -> int:
     port = free_port()
     # app processes never see the git/bot token (product code runs there)
     env = dict(child_env(), APP_VERSION=version, APP_PRODUCT_ID=product_id)
+    module = "app.server:app"
+    if pack_dir is not None:
+        module = "harness.kernel.server:app"
+        env["APP_PACK_DIR"] = str(pack_dir)
+    env.update(extra_env or {})
     log_path = config.VAR_DIR / f"app-{product_id}-{version}.log"
     log_path.parent.mkdir(parents=True, exist_ok=True)
     proc = subprocess.Popen(
-        [sys.executable, "-m", "uvicorn", "app.server:app", "--host", "127.0.0.1",
+        [sys.executable, "-m", "uvicorn", module, "--host", "127.0.0.1",
          "--port", str(port), "--log-level", "warning"],
         cwd=config.ROOT, env=env, stdout=open(log_path, "ab"), stderr=subprocess.STDOUT,
         start_new_session=True,

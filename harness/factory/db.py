@@ -30,6 +30,11 @@ CREATE TABLE IF NOT EXISTS model_cache (
   key TEXT PRIMARY KEY, stage TEXT, model TEXT, response_json TEXT, created REAL
 );
 CREATE TABLE IF NOT EXISTS factory_kv (k TEXT PRIMARY KEY, v TEXT, updated REAL);
+CREATE TABLE IF NOT EXISTS factory_orders (
+  order_id TEXT PRIMARY KEY, product_id TEXT, kind TEXT, state TEXT, stage_index INTEGER,
+  iteration INTEGER, artifacts TEXT, candidates TEXT, done_hashes TEXT, started REAL,
+  build_deadline REAL, release_deadline REAL, updated REAL, note TEXT, release_version TEXT
+);
 """
 
 _initialized: set[str] = set()

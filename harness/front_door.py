@@ -87,7 +87,11 @@ async def submit_order(
                    product_id=pid, virtual_now=virtual_now)
         if kind != "change" and config.world_url_ok((world or {}).get("mcp_url")):
             config.run_lock_set(run_id or "", order_id)
-        _spawn(orders.run(order_id))
+        from harness.factory import run as factory_run
+        if factory_run.enabled():   # FACTORY_MODE=1: generated product through the orchestrator
+            _spawn(factory_run.run_order(order_id))
+        else:
+            _spawn(orders.run(order_id))
     return _accepted(order_id, kind, pid)
 
 
@@ -214,6 +218,12 @@ async def _resume_orders() -> None:
     """A door restart must not strand a build: re-run unfinished new_product orders
     (snapshot and discovery are resumable; versions.start reuses a healthy process)."""
     from harness import orders
+    from harness.factory import run as factory_run
+    if factory_run.enabled():
+        for r in store.query("SELECT order_id, state FROM orders WHERE state NOT IN ('live', 'failed')"):
+            events.log("order_resume", order_id=r["order_id"], state=r["state"], factory=True)
+            _spawn(factory_run.run_order(r["order_id"]))
+        return
     for r in store.query("SELECT order_id, kind, state FROM orders "
                          "WHERE state NOT IN ('live', 'failed')"):
         if r["kind"] == "change":
