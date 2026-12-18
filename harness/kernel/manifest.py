@@ -67,6 +67,8 @@ def load_manifest(path: Path) -> Manifest:
 
 
 def is_money_effect(name: str, mold: Mold, man: Manifest) -> bool:
+    if mold.approvals and name == mold.approvals.effect:
+        return False          # asking for approval moves no money (its tool may take an amount)
     ed = mold.effects.get(name)
     b = man.bindings.get(name)
     tool = man.tools.get(b.tool) if b else None

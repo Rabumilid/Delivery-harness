@@ -1,0 +1,152 @@
+"""Mold writer: requirements + interview answers + policy pages + compact profile -> mold.yaml and
+pack/manifest.yaml. One model call, then the deterministic critic; its issues go back for one
+repair pass; still blocking -> the stage fails and the orchestrator releases the safe fallback.
+
+Change order: the current mold + the change text -> the full updated mold (minor version bump,
+stable rule ids, dated param versions); the planner then rebuilds only what changed."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from harness import events
+from harness.factory.agents import common as C
+from harness.factory.agents.common import Services
+from harness.factory.agents.critic import blocking, critique
+from harness.factory.agents.manifest_gen import build_manifest
+from harness.factory.agents.spec import MOLD_SPEC
+from harness.factory.orchestrator import StageCtx, StageResult
+from harness.kernel.mold import Mold
+
+MOLD_SYSTEM = (
+    "You write the mold: the declarative source of truth for software that handles a client's work "
+    "items. Use ONLY the roles, tool argument names, snapshot fields, persona ids and statuses given. "
+    "Every rule/param/fact cites its source; invent nothing silently (gaps: default: true + reason).\n"
+    + MOLD_SPEC +
+    '\nOUTPUT keys: "mold": the mold object; "bind": {effect: {tool argument: source}} only for '
+    "arguments the defaults cannot fill (defaults: entity id -> $entity, idempotency key -> $idem, "
+    "money -> $amount, free text -> $body (approval reason -> $subject), status enum -> $status); "
+    "sources are $entity $line $idem $now $snap.<alias>.<field> $payload.<field> or a literal; "
+    '"caps": {money effect: snapshot path holding the most it may move, {line} = line id}.')
+
+CHANGE_RULES = (
+    "\nCHANGE ORDER: return the FULL updated mold. Bump version minor (1.0.0 -> 1.1.0). Keep rule ids "
+    "stable; add new ids for new rules. A changed number becomes a dated param version "
+    "(versions: [{value, effective_from, source}]) unless the change says it applies to everything. "
+    "Set change_policy.applies_by from the change text. Append a changelog entry "
+    "{version, summary, source}.")
+
+
+def _qa(log_path: str | None, limit: int = 9000) -> str:
+    if not log_path or not Path(log_path).exists():
+        return "(no interview)"
+    rows, left = [], limit
+    for line in Path(log_path).read_text().splitlines():
+        try:
+            r = json.loads(line)
+        except ValueError:
+            continue
+        if not r.get("a"):
+            continue
+        row = f"[{r['qid']}] Q: {C.clip(r['q'], 200)} A: {C.clip(r['a'], 700)}"
+        rows.append(row)
+        left -= len(row)
+        if left <= 0:
+            break
+    return "\n".join(rows)
+
+
+def _user_prompt(ctx: StageCtx, prof, base: Mold | None, repo_dir: Path) -> str:
+    req = repo_dir / "requirements" / "requirements.md"
+    parts = [f"CLIENT: {ctx.order.get('client_name') or prof.view.title}",
+             f"ORDER: {C.clip(ctx.order.get('request_text') or '', 2500)}"]
+    if base is None:
+        parts += ["REQUIREMENTS:", C.clip(req.read_text() if req.exists() else "", 3500),
+                  "INTERVIEW (qid = source id):", _qa(ctx.artifacts.get("conversations_path")),
+                  "POLICY PAGES:", C.pages_compact(prof)]
+    else:
+        parts += ["CURRENT MOLD:", yaml.safe_dump(base.model_dump(by_alias=True, exclude_defaults=True),
+                                                  sort_keys=False)]
+    parts += ["KINDS OF WORK:", C.kinds_compact(prof), "TOOLS (name(arg*:type) access roles):",
+              C.tools_compact(prof), "SNAPSHOT FIELDS (entity.path:type):", C.fields_compact(prof),
+              "PERSONAS:", C.personas_compact(prof),
+              f"TIMEZONE: {prof.view.timing.timezone.value}"]
+    return "\n".join(parts)
+
+
+def _shape(d: Any) -> None:
+    if not isinstance(d, dict) or not isinstance(d.get("mold"), dict):
+        raise ValueError('need {"mold": {...}, "bind": {...}, "caps": {...}}')
+    Mold.model_validate(d["mold"])          # schema errors -> the router escalates
+
+
+def _evaluate(d: dict[str, Any], prof) -> tuple[Mold | None, dict[str, Any], list[str]]:
+    mold_dict = d.get("mold") or {}
+    try:
+        m0 = Mold.model_validate(mold_dict)
+        man, man_issues = build_manifest(m0, prof, d.get("bind") or {}, d.get("caps") or {})
+    except Exception as e:
+        return None, {}, [f"schema: {type(e).__name__}: {str(e)[:300]}"]
+    mold, issues = critique(mold_dict, prof, man, man_issues)
+    return mold, man, issues
+
+
+async def run_molding(svc: Services, ctx: StageCtx) -> StageResult:
+    from harness.factory.models.router import StageFallback
+    prof = C.load_profile(ctx)
+    repo = await C.product_repo(svc, ctx)
+    change = (ctx.order.get("kind") == "change")
+    base: Mold | None = None
+    if change:
+        mp = repo.path / "mold.yaml"
+        if not mp.exists():
+            return StageResult("failed", note="change order but the product has no mold.yaml")
+        base = Mold.model_validate(yaml.safe_load(mp.read_text()))
+        ctx.artifacts["base_mold_version"] = base.version
+    system = MOLD_SYSTEM + (CHANGE_RULES if change else "")
+    user = _user_prompt(ctx, prof, base, repo.path)
+    if change:
+        user = f"CHANGE REQUEST: {C.clip(ctx.order.get('request_text') or '', 3000)}\n" + user
+    try:
+        res = await C.model_json(svc, ctx, "mold_writer", system, user, validate=_shape)
+    except StageFallback as e:
+        return StageResult("failed", note=f"mold writer unavailable: {e.reason}")
+    data, model_used = res.data, res.model_id
+    mold, man, issues = _evaluate(data, prof)
+    repaired = False
+    if blocking(issues):                       # one repair pass with the critic's list
+        fix = (user + "\nYOUR PREVIOUS OUTPUT:\n" + json.dumps(data)[:20000] +
+               "\nCRITIC ISSUES (fix all, keep everything else):\n- " + "\n- ".join(blocking(issues)[:40]))
+        try:
+            res2 = await C.model_json(svc, ctx, "mold_writer", system, fix, validate=_shape)
+            data2 = res2.data
+            mold2, man2, issues2 = _evaluate(data2, prof)
+            if len(blocking(issues2)) <= len(blocking(issues)):
+                data, mold, man, issues, model_used = data2, mold2, man2, issues2, res2.model_id
+            repaired = True
+        except StageFallback as e:
+            events.log("molding.repair_unavailable", order_id=ctx.order_id, reason=e.reason)
+    C.write_json(repo.path / "requirements" / "critic.json",
+                 {"issues": issues, "repaired": repaired, "model": model_used})
+    if mold is None or blocking(issues):
+        return StageResult("failed", {"critic_issues": blocking(issues)[:20]},
+                           note=f"mold still has {len(blocking(issues))} blocking issue(s) after repair: "
+                                + "; ".join(blocking(issues)[:3]))
+    if change and base is not None and mold.version == base.version:
+        parts = (base.version.split(".") + ["0", "0"])[:3]
+        mold.version = f"{parts[0]}.{int(parts[1]) + 1 if parts[1].isdigit() else 1}.0"
+    out = mold.model_dump(by_alias=True, exclude_defaults=True)
+    out["open_questions"] = list(out.get("open_questions") or []) + \
+        [i for i in issues if i.startswith("warn:")][:20]
+    C.write(repo.path / "mold.yaml", yaml.safe_dump(out, sort_keys=False, allow_unicode=True))
+    C.write(repo.path / "pack" / "manifest.yaml", yaml.safe_dump(man, sort_keys=False))
+    sha = await C.commit(svc, repo, ctx, "molding",
+                         body=f"mold {mold.version}: {len(mold.rules)} rules, {len(mold.calcs)} calcs")
+    return StageResult("ok", {"mold_version": mold.version, "mold_hash": C.h(out), "repo_dir": str(repo.path),
+                              "commit_sha": sha or ""},
+                       note=f"mold {mold.version}: {len(mold.rules)} rules, {len(mold.calcs)} calcs, "
+                            f"{len(mold.schedule_jobs)} jobs" + (" (repaired)" if repaired else ""),
+                       commit_sha=sha)
