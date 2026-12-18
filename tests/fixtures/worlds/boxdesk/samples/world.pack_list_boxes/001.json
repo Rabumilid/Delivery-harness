@@ -1,0 +1,33 @@
+{
+ "args": {
+  "ship_date": "2026-12-19"
+ },
+ "result": {
+  "ok": true,
+  "data": {
+   "status": "ok",
+   "response": {
+    "ship_date": "2026-12-19",
+    "boxes": [
+     {
+      "subscription_id": "S2",
+      "plan": "classic"
+     },
+     {
+      "subscription_id": "S20",
+      "plan": "family"
+     },
+     {
+      "subscription_id": "S21",
+      "plan": "veggie"
+     },
+     {
+      "subscription_id": "S22",
+      "plan": "classic"
+     }
+    ]
+   }
+  },
+  "error": null
+ }
+}

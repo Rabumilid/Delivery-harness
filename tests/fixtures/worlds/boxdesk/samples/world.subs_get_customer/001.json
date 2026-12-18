@@ -1,0 +1,18 @@
+{
+ "args": {
+  "customer_id": "C5"
+ },
+ "result": {
+  "ok": true,
+  "data": {
+   "status": "ok",
+   "response": {
+    "id": "C5",
+    "name": "Member C5",
+    "type": "founding",
+    "credits_this_month_cents": 0
+   }
+  },
+  "error": null
+ }
+}

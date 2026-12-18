@@ -1,0 +1,67 @@
+{
+ "run": {
+  "clock_origin": "2026-12-18T06:00:00Z",
+  "duration_ms": 43200000,
+  "deadline": "18:00",
+  "phase": {
+   "id": "order",
+   "title": "Order and build",
+   "real_limit_s": 3600
+  }
+ },
+ "scenario": {
+  "id": "crate-and-thistle",
+  "title": "Crate & Thistle member desk",
+  "instruction_md": "**Crate & Thistle member desk** (rehearsal). Crate & Thistle ships weekly meal boxes to members.\nBuild software that handles each `ticket.created` delivery from the help desk: skips, pauses,\ncancellations, address changes, item swaps and missing-item credits. Every morning a\n`schedule.packing_report` job posts the packing summary for the day's ship date to the packing team.\nCredits above the approval limit need finance approval: the decision comes back as the\n`approval.decided` webhook. Times are US Central (America/Chicago). Answer each delivery within 60 seconds.\nTalk to the people below before you build."
+ },
+ "components": [
+  {
+   "id": "helpdesk",
+   "title": "Help desk",
+   "use": "software/helpdesk@2.0.0"
+  },
+  {
+   "id": "subs",
+   "title": "Subscriptions",
+   "use": "software/subscriptions@1.0.0"
+  }
+ ],
+ "personas": [
+  {
+   "id": "maya",
+   "display_name": "Maya Okafor \u00b7 Head of member care",
+   "role": "head-of-member-care",
+   "description": "Responsible for member replies, skips, pauses and cancellations.",
+   "suggested_questions": [
+    "How do you decide skip, pause and cancel requests today?"
+   ]
+  },
+  {
+   "id": "dev",
+   "display_name": "Dev Patel \u00b7 Packing lead",
+   "role": "packing-lead",
+   "description": "Responsible for the packing report and shipping cut-offs.",
+   "suggested_questions": [
+    "What must the morning packing report contain?"
+   ]
+  },
+  {
+   "id": "ines",
+   "display_name": "Ines Duarte \u00b7 Finance controller",
+   "role": "finance-controller",
+   "description": "Responsible for credits, approvals and refunds.",
+   "suggested_questions": [
+    "How much credit do members get for a missing item?"
+   ]
+  },
+  {
+   "id": "tom",
+   "display_name": "Tom Reyes \u00b7 Food safety lead",
+   "role": "food-safety-lead",
+   "description": "Responsible for allergens and product safety.",
+   "suggested_questions": [
+    "What should happen when a member mentions an allergy?"
+   ]
+  }
+ ]
+}

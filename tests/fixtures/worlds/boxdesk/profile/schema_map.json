@@ -1,0 +1,247 @@
+[
+  {
+    "entity": "customer",
+    "path": "credits_this_month_cents",
+    "type": "int_cents",
+    "tool": "subs_get_customer",
+    "concept": null,
+    "examples": [
+      0
+    ],
+    "seen": 1
+  },
+  {
+    "entity": "customer",
+    "path": "id",
+    "type": "id",
+    "tool": "subs_get_customer",
+    "concept": null,
+    "examples": [
+      "C5"
+    ],
+    "seen": 1
+  },
+  {
+    "entity": "customer",
+    "path": "name",
+    "type": "text",
+    "tool": "subs_get_customer",
+    "concept": null,
+    "examples": [],
+    "seen": 1
+  },
+  {
+    "entity": "customer",
+    "path": "type",
+    "type": "enum",
+    "tool": "subs_get_customer",
+    "concept": null,
+    "examples": [
+      "founding"
+    ],
+    "seen": 1
+  },
+  {
+    "entity": "pack_box",
+    "path": "boxes[*].plan",
+    "type": "text",
+    "tool": "pack_list_boxes",
+    "concept": null,
+    "examples": [],
+    "seen": 1
+  },
+  {
+    "entity": "pack_box",
+    "path": "boxes[*].subscription_id",
+    "type": "id",
+    "tool": "pack_list_boxes",
+    "concept": null,
+    "examples": [
+      "S2",
+      "S20",
+      "S21"
+    ],
+    "seen": 1
+  },
+  {
+    "entity": "pack_box",
+    "path": "ship_date",
+    "type": "iso_date",
+    "tool": "pack_list_boxes",
+    "concept": null,
+    "examples": [
+      "2026-12-19"
+    ],
+    "seen": 1
+  },
+  {
+    "entity": "subscription",
+    "path": "box_price_cents",
+    "type": "int_cents",
+    "tool": "subs_get_subscription",
+    "concept": null,
+    "examples": [
+      6000
+    ],
+    "seen": 1
+  },
+  {
+    "entity": "subscription",
+    "path": "customer_id",
+    "type": "id",
+    "tool": "subs_get_subscription",
+    "concept": "customer_id",
+    "examples": [
+      "C1"
+    ],
+    "seen": 1
+  },
+  {
+    "entity": "subscription",
+    "path": "id",
+    "type": "id",
+    "tool": "subs_get_subscription",
+    "concept": null,
+    "examples": [
+      "S1"
+    ],
+    "seen": 1
+  },
+  {
+    "entity": "subscription",
+    "path": "items[*].allergens",
+    "type": "list",
+    "tool": "subs_get_subscription",
+    "concept": null,
+    "examples": [],
+    "seen": 1
+  },
+  {
+    "entity": "subscription",
+    "path": "items[*].name",
+    "type": "text",
+    "tool": "subs_get_subscription",
+    "concept": null,
+    "examples": [],
+    "seen": 1
+  },
+  {
+    "entity": "subscription",
+    "path": "items[*].sku",
+    "type": "id",
+    "tool": "subs_get_subscription",
+    "concept": null,
+    "examples": [
+      "SKU-PASTA",
+      "SKU-CURRY"
+    ],
+    "seen": 1
+  },
+  {
+    "entity": "subscription",
+    "path": "items[*].swap_to",
+    "type": "id",
+    "tool": "subs_get_subscription",
+    "concept": null,
+    "examples": [
+      "SKU-RICE",
+      ""
+    ],
+    "seen": 1
+  },
+  {
+    "entity": "subscription",
+    "path": "next_ship_date",
+    "type": "iso_date",
+    "tool": "subs_get_subscription",
+    "concept": null,
+    "examples": [
+      "2026-12-22"
+    ],
+    "seen": 1
+  },
+  {
+    "entity": "subscription",
+    "path": "plan",
+    "type": "text",
+    "tool": "subs_get_subscription",
+    "concept": null,
+    "examples": [],
+    "seen": 1
+  },
+  {
+    "entity": "subscription",
+    "path": "status",
+    "type": "enum",
+    "tool": "subs_get_subscription",
+    "concept": "status",
+    "examples": [
+      "active"
+    ],
+    "seen": 1
+  },
+  {
+    "entity": "ticket",
+    "path": "created_at",
+    "type": "iso_datetime",
+    "tool": "desk_get_ticket",
+    "concept": "created_at",
+    "examples": [
+      "2026-12-18T10:00:00-06:00"
+    ],
+    "seen": 1
+  },
+  {
+    "entity": "ticket",
+    "path": "customer_id",
+    "type": "id",
+    "tool": "desk_get_ticket",
+    "concept": "customer_id",
+    "examples": [
+      "C1"
+    ],
+    "seen": 1
+  },
+  {
+    "entity": "ticket",
+    "path": "id",
+    "type": "id",
+    "tool": "desk_get_ticket",
+    "concept": null,
+    "examples": [
+      "T1"
+    ],
+    "seen": 1
+  },
+  {
+    "entity": "ticket",
+    "path": "status",
+    "type": "enum",
+    "tool": "desk_get_ticket",
+    "concept": "status",
+    "examples": [
+      "open"
+    ],
+    "seen": 1
+  },
+  {
+    "entity": "ticket",
+    "path": "subscription_id",
+    "type": "id",
+    "tool": "desk_get_ticket",
+    "concept": null,
+    "examples": [
+      "S1"
+    ],
+    "seen": 1
+  },
+  {
+    "entity": "ticket",
+    "path": "text",
+    "type": "text",
+    "tool": "desk_get_ticket",
+    "concept": null,
+    "examples": [],
+    "seen": 1
+  }
+]

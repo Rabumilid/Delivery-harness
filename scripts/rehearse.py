@@ -58,6 +58,8 @@ async def main() -> int:
     ap.add_argument("--minutes", type=float, default=60.0)
     ap.add_argument("--request", default="")
     ap.add_argument("--cache", action="store_true", help="allow cached model answers (default: every call is real)")
+    ap.add_argument("--shift", default="", help="shift JSON: run it through the released version afterwards")
+    ap.add_argument("--change", default="", help="change-order text file, applied at the shift's change step")
     args = ap.parse_args()
     os.environ["FACTORY_REHEARSAL"] = "1"
     os.environ["FACTORY_MODEL_CACHE"] = "1" if args.cache else "0"
@@ -134,7 +136,48 @@ async def main() -> int:
         print(f"  FAIL {s['id']}: {'; '.join(s['why'][:3])}")
     print(f"\nrepo:   {root / 'repos' / product}\nchecks: {root / 'checks' / (product + '-checks')}")
     print(f"released: {released or '(nothing)'}")
+    if args.shift and released.get("pack_dir"):
+        await shift_report(args, orch, order, released, prof, pdir, run_id, product)
     return 0
+
+
+async def shift_report(args, orch, order, released, prof, pdir, run_id, product) -> None:
+    from harness.factory import db
+    from harness.factory.shift_sim import run_shift
+    shift = json.loads(Path(args.shift).read_text())
+    tools = [{"name": t.name, "inputSchema": t.input_schema} for t in prof.tools]
+    first = dict(released)
+
+    async def on_change():
+        if not args.change:
+            return None
+        before = dict(released)
+        corder = {**order, "order_id": order["order_id"] + "-c1", "kind": "change",
+                  "request_text": Path(args.change).read_text()}
+        row = await orch.run_order(corder)
+        print(f"\nchange order: state {row.get('state')} release {row.get('release_version')} note: {row.get('note')}")
+        if released.get("pack_dir") and released != before:
+            return Path(released["pack_dir"]), str(released.get("version") or "?")
+        return None
+    rep = await run_shift(Path(first["pack_dir"]), tools, shift, product, pdir / "shift.db",
+                          version=str(first.get("version") or "1.0.0"), on_change=on_change)
+    ans = [a for a in rep["answers"] if a["kind"] != "drain"]
+    lat = [a["latency_s"] for a in ans]
+    print(f"\nSHIFT: {len(ans)} items answered, statuses {rep['statuses']}, max latency "
+          f"{max(lat) if lat else 0:.2f} s (budget {rep['budget_s']:.0f} s), over budget "
+          f"{sum(1 for a in ans if a.get('over_budget'))}, kernel errors {len(rep['errors'])}")
+    print(f"versions: {sorted({a['version'] for a in ans})}; change: {rep['change'] or '-'}")
+    print(f"duplicate effects: {len(rep['duplicates'])} {rep['duplicates'][:3] if rep['duplicates'] else ''}")
+    ok = sum(1 for c in rep["checks"] if c["ok"])
+    print(f"expected outcomes: {ok}/{len(rep['checks'])}")
+    for c in rep["checks"]:
+        print(f"  {'ok ' if c['ok'] else 'MISS'} {c['label']} (want {c['want']}, got {c['got']})")
+    for a in ans:
+        print(f"  {a['kind']:<24} {str(a.get('rid')):<10} {a['status']:<9} v{a['version']} {a['latency_s']:.2f}s  {a['summary'][:90]}")
+    (pdir / "shift_report.json").write_text(json.dumps(rep, indent=1, default=str))
+    print(f"shift report: {pdir / 'shift_report.json'}")
+    spent = db.query("SELECT ROUND(SUM(cost_usd),4) c FROM stage_runs WHERE run_id=?", (run_id,))
+    print(f"run spend (all stages incl. change): ${(spent[0]['c'] if spent else 0) or 0}")
 
 
 if __name__ == "__main__":

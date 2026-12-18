@@ -29,7 +29,11 @@ APPROVAL_VERBS = {"request_approval", "ask_approval", "approve", "request_sign_o
 # writes that can be undone in the world's own terms (create/update/book/schedule...)
 REVERSIBLE_VERBS = {"create", "update", "set", "add", "tag", "label_add", "schedule", "book",
                     "reschedule", "assign", "note", "comment", "reply", "respond", "post",
-                    "notify", "message", "email", "sms", "reopen", "hold", "flag", "link"}
+                    "notify", "message", "email", "sms", "reopen", "hold", "flag", "link",
+                    # account / subscription style changes that the world can undo
+                    "pause", "resume", "skip", "unskip", "swap", "switch", "change", "modify", "edit",
+                    "extend", "reserve", "enroll", "rename", "upgrade", "downgrade", "reactivate",
+                    "restore", "move"}
 IRREVERSIBLE_VERBS = {"cancel", "delete", "remove", "ship", "dispatch", "send", "void", "revoke",
                       "terminate", "destroy", "purge", "replace", "replacement", "exchange",
                       "close", "resolve", "issue", "fulfil", "fulfill", "deliver"}
@@ -49,6 +53,8 @@ _VERB_FROM_DESC = re.compile(r"^\s*([A-Za-z]+)")
 def _singular(w: str) -> str:
     if len(w) > 3 and w.endswith("ies"):
         return w[:-3] + "y"
+    if len(w) > 4 and w.endswith(("xes", "ches", "shes", "sses", "zes")):
+        return w[:-2]                                   # boxes -> box, addresses -> address
     if len(w) > 3 and w.endswith("s") and not w.endswith("ss"):
         return w[:-1]
     return w
@@ -92,6 +98,9 @@ def classify_tool(tool: dict[str, Any], available_to: list[str],
                 verb = t
                 entity_tokens = rest[:i] + rest[i + 1:]
                 break
+    if not verb and "approval" in name.lower() and \
+            any(t in {"request", "ask", "submit", "create", "open", "new"} for t in tokens):
+        verb, entity_tokens = "request_approval", []      # e.g. approvals_request, approval_create
     if not verb:
         entity_tokens = rest
     entity = _singular("_".join(entity_tokens)) if entity_tokens else (system or "")

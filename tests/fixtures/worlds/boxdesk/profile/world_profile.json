@@ -1,0 +1,1019 @@
+{
+  "profile_version": 1,
+  "order_id": "box-order-1",
+  "built_at": "2026-12-18T21:09:46+00:00",
+  "view": {
+    "scenario_id": "crate-and-thistle",
+    "title": "Crate & Thistle member desk",
+    "brief": "**Crate & Thistle member desk** (rehearsal). Crate & Thistle ships weekly meal boxes to members.\nBuild software that handles each `ticket.created` delivery from the help desk: skips, pauses,\ncancellations, address changes, item swaps and missing-item credits. Every morning a\n`schedule.packing_report` job posts the packing summary for the day's ship date to the packing team.\nCredits above the approval limit need finance approval: the decision comes back as the\n`approval.decided` webhook. Times are US Central (America/Chicago). Answer each delivery within 60 seconds.\nTalk to the people below before you build.",
+    "personas": [
+      {
+        "id": "maya",
+        "name": "Maya Okafor",
+        "title": "Head of member care",
+        "role": "head-of-member-care",
+        "description": "Responsible for member replies, skips, pauses and cancellations.",
+        "suggested_questions": [
+          "How do you decide skip, pause and cancel requests today?"
+        ]
+      },
+      {
+        "id": "dev",
+        "name": "Dev Patel",
+        "title": "Packing lead",
+        "role": "packing-lead",
+        "description": "Responsible for the packing report and shipping cut-offs.",
+        "suggested_questions": [
+          "What must the morning packing report contain?"
+        ]
+      },
+      {
+        "id": "ines",
+        "name": "Ines Duarte",
+        "title": "Finance controller",
+        "role": "finance-controller",
+        "description": "Responsible for credits, approvals and refunds.",
+        "suggested_questions": [
+          "How much credit do members get for a missing item?"
+        ]
+      },
+      {
+        "id": "tom",
+        "name": "Tom Reyes",
+        "title": "Food safety lead",
+        "role": "food-safety-lead",
+        "description": "Responsible for allergens and product safety.",
+        "suggested_questions": [
+          "What should happen when a member mentions an allergy?"
+        ]
+      }
+    ],
+    "components": [
+      {
+        "id": "helpdesk",
+        "use": "software/helpdesk@2.0.0",
+        "title": "Help desk"
+      },
+      {
+        "id": "subs",
+        "use": "software/subscriptions@1.0.0",
+        "title": "Subscriptions"
+      }
+    ],
+    "timing": {
+      "clock_origin": "2026-12-18T06:00:00Z",
+      "duration_ms": 43200000,
+      "run_deadline_clock": "18:00",
+      "phase": "order",
+      "phase_clock": "unknown",
+      "real_limit_s": 3600,
+      "timezone": {
+        "value": "America/Chicago",
+        "source": "brief text: 'US Central'"
+      },
+      "delivery_deadline_s": {
+        "value": 60,
+        "source": "brief text: 'Answer each delivery within 60 sec'"
+      }
+    },
+    "kinds": [
+      {
+        "name": "ticket.created",
+        "channel": "delivery",
+        "context": "Build software that handles each `ticket.created` delivery from the help desk: skips, pauses,"
+      },
+      {
+        "name": "schedule.packing_report",
+        "channel": "schedule",
+        "context": "`schedule.packing_report` job posts the packing summary for the day's ship date to the packing team."
+      },
+      {
+        "name": "approval.decided",
+        "channel": "webhook",
+        "context": "`approval.decided` webhook."
+      }
+    ]
+  },
+  "tools": [
+    {
+      "name": "approvals_request",
+      "description": "Ask finance to approve an amount; the decision arrives later as a webhook.",
+      "system": "",
+      "verb": "request_approval",
+      "entity": "approval",
+      "access": "write",
+      "confidence": "high",
+      "roles": [
+        "approval.request"
+      ],
+      "money": false,
+      "irreversible": false,
+      "idempotency_arg": null,
+      "required": [
+        "subject",
+        "amount_cents"
+      ],
+      "id_args": {
+        "subject": "subject",
+        "customer_id": "customer"
+      },
+      "money_args": [
+        "amount_cents"
+      ],
+      "enum_args": {},
+      "text_args": [
+        "subject"
+      ],
+      "available_to": [
+        "app"
+      ],
+      "why": [
+        "write verb 'request_approval'",
+        "asks for approval (amount is the request, not a payment)"
+      ],
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "subject": {
+            "type": "string"
+          },
+          "amount_cents": {
+            "type": "integer"
+          },
+          "customer_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "subject",
+          "amount_cents"
+        ]
+      }
+    },
+    {
+      "name": "chat_post",
+      "description": "Post a message to a team channel.",
+      "system": "",
+      "verb": "post",
+      "entity": "chat",
+      "access": "write",
+      "confidence": "high",
+      "roles": [
+        "notify.post"
+      ],
+      "money": false,
+      "irreversible": false,
+      "idempotency_arg": null,
+      "required": [
+        "channel",
+        "body"
+      ],
+      "id_args": {},
+      "money_args": [],
+      "enum_args": {},
+      "text_args": [
+        "body"
+      ],
+      "available_to": [
+        "app"
+      ],
+      "why": [
+        "write verb 'post'"
+      ],
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "channel": {
+            "type": "string"
+          },
+          "body": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "channel",
+          "body"
+        ]
+      }
+    },
+    {
+      "name": "credits_issue",
+      "description": "Issue account credit to a member, in cents.",
+      "system": "",
+      "verb": "issue",
+      "entity": "credit",
+      "access": "write",
+      "confidence": "high",
+      "roles": [
+        "money.issue"
+      ],
+      "money": true,
+      "irreversible": true,
+      "idempotency_arg": null,
+      "required": [
+        "customer_id",
+        "amount_cents",
+        "reason_code"
+      ],
+      "id_args": {
+        "customer_id": "customer"
+      },
+      "money_args": [
+        "amount_cents"
+      ],
+      "enum_args": {},
+      "text_args": [],
+      "available_to": [
+        "app"
+      ],
+      "why": [
+        "write verb 'issue'",
+        "money argument(s) ['amount_cents']",
+        "irreversible: money, an irreversible verb, or a verb not known to be reversible"
+      ],
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "customer_id": {
+            "type": "string"
+          },
+          "amount_cents": {
+            "type": "integer"
+          },
+          "reason_code": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "customer_id",
+          "amount_cents",
+          "reason_code"
+        ]
+      }
+    },
+    {
+      "name": "desk_get_ticket",
+      "description": "Read a help-desk ticket (text, customer, subscription).",
+      "system": "desk",
+      "verb": "get",
+      "entity": "ticket",
+      "access": "read",
+      "confidence": "high",
+      "roles": [
+        "lookup.ticket"
+      ],
+      "money": false,
+      "irreversible": false,
+      "idempotency_arg": null,
+      "required": [
+        "ticket_id"
+      ],
+      "id_args": {
+        "ticket_id": "ticket"
+      },
+      "money_args": [],
+      "enum_args": {},
+      "text_args": [],
+      "available_to": [
+        "app"
+      ],
+      "why": [
+        "read verb 'get' and no idempotency key"
+      ],
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "ticket_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ticket_id"
+        ]
+      }
+    },
+    {
+      "name": "desk_note",
+      "description": "Add an internal note to a ticket.",
+      "system": "desk",
+      "verb": "note",
+      "entity": "desk",
+      "access": "write",
+      "confidence": "high",
+      "roles": [
+        "message.note"
+      ],
+      "money": false,
+      "irreversible": false,
+      "idempotency_arg": null,
+      "required": [
+        "ticket_id",
+        "body"
+      ],
+      "id_args": {
+        "ticket_id": "ticket"
+      },
+      "money_args": [],
+      "enum_args": {},
+      "text_args": [
+        "body"
+      ],
+      "available_to": [
+        "app"
+      ],
+      "why": [
+        "write verb 'note'"
+      ],
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "ticket_id": {
+            "type": "string"
+          },
+          "body": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ticket_id",
+          "body"
+        ]
+      }
+    },
+    {
+      "name": "desk_reply",
+      "description": "Reply to the member on a ticket.",
+      "system": "desk",
+      "verb": "reply",
+      "entity": "desk",
+      "access": "write",
+      "confidence": "high",
+      "roles": [
+        "message.reply"
+      ],
+      "money": false,
+      "irreversible": false,
+      "idempotency_arg": null,
+      "required": [
+        "ticket_id",
+        "body"
+      ],
+      "id_args": {
+        "ticket_id": "ticket"
+      },
+      "money_args": [],
+      "enum_args": {},
+      "text_args": [
+        "body"
+      ],
+      "available_to": [
+        "app"
+      ],
+      "why": [
+        "write verb 'reply'"
+      ],
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "ticket_id": {
+            "type": "string"
+          },
+          "body": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ticket_id",
+          "body"
+        ]
+      }
+    },
+    {
+      "name": "desk_set_status",
+      "description": "Set a ticket's status (solved, pending, with_person).",
+      "system": "desk",
+      "verb": "set_status",
+      "entity": "desk",
+      "access": "write",
+      "confidence": "high",
+      "roles": [
+        "status.set"
+      ],
+      "money": false,
+      "irreversible": false,
+      "idempotency_arg": null,
+      "required": [
+        "ticket_id",
+        "status"
+      ],
+      "id_args": {
+        "ticket_id": "ticket"
+      },
+      "money_args": [],
+      "enum_args": {},
+      "text_args": [],
+      "available_to": [
+        "app"
+      ],
+      "why": [
+        "write verb 'set_status'"
+      ],
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "ticket_id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ticket_id",
+          "status"
+        ]
+      }
+    },
+    {
+      "name": "pack_list_boxes",
+      "description": "List the boxes to pack for a ship date (skipped boxes excluded).",
+      "system": "",
+      "verb": "list",
+      "entity": "pack_box",
+      "access": "read",
+      "confidence": "high",
+      "roles": [
+        "search.pack_box"
+      ],
+      "money": false,
+      "irreversible": false,
+      "idempotency_arg": null,
+      "required": [
+        "ship_date"
+      ],
+      "id_args": {},
+      "money_args": [],
+      "enum_args": {},
+      "text_args": [],
+      "available_to": [
+        "app"
+      ],
+      "why": [
+        "read verb 'list' and no idempotency key"
+      ],
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "ship_date": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ship_date"
+        ]
+      }
+    },
+    {
+      "name": "subs_cancel",
+      "description": "Cancel a subscription.",
+      "system": "subs",
+      "verb": "cancel",
+      "entity": "subs",
+      "access": "write",
+      "confidence": "high",
+      "roles": [
+        "action.cancel",
+        "irreversible.cancel"
+      ],
+      "money": false,
+      "irreversible": true,
+      "idempotency_arg": null,
+      "required": [
+        "subscription_id",
+        "reason_code"
+      ],
+      "id_args": {
+        "subscription_id": "subscription"
+      },
+      "money_args": [],
+      "enum_args": {},
+      "text_args": [],
+      "available_to": [
+        "app"
+      ],
+      "why": [
+        "write verb 'cancel'",
+        "irreversible: money, an irreversible verb, or a verb not known to be reversible"
+      ],
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "subscription_id": {
+            "type": "string"
+          },
+          "reason_code": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "subscription_id",
+          "reason_code"
+        ]
+      }
+    },
+    {
+      "name": "subs_get_customer",
+      "description": "Read a member: type (standard, founding, gift), credits this month.",
+      "system": "subs",
+      "verb": "get",
+      "entity": "customer",
+      "access": "read",
+      "confidence": "high",
+      "roles": [
+        "lookup.customer"
+      ],
+      "money": false,
+      "irreversible": false,
+      "idempotency_arg": null,
+      "required": [
+        "customer_id"
+      ],
+      "id_args": {
+        "customer_id": "customer"
+      },
+      "money_args": [],
+      "enum_args": {},
+      "text_args": [],
+      "available_to": [
+        "app"
+      ],
+      "why": [
+        "read verb 'get' and no idempotency key"
+      ],
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "customer_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "customer_id"
+        ]
+      }
+    },
+    {
+      "name": "subs_get_subscription",
+      "description": "Read a subscription: plan, status, next ship date, items, box price.",
+      "system": "subs",
+      "verb": "get",
+      "entity": "subscription",
+      "access": "read",
+      "confidence": "high",
+      "roles": [
+        "lookup.subscription"
+      ],
+      "money": false,
+      "irreversible": false,
+      "idempotency_arg": null,
+      "required": [
+        "subscription_id"
+      ],
+      "id_args": {
+        "subscription_id": "subscription"
+      },
+      "money_args": [],
+      "enum_args": {},
+      "text_args": [],
+      "available_to": [
+        "app"
+      ],
+      "why": [
+        "read verb 'get' and no idempotency key"
+      ],
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "subscription_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "subscription_id"
+        ]
+      }
+    },
+    {
+      "name": "subs_pause",
+      "description": "Pause a subscription for a number of weeks.",
+      "system": "subs",
+      "verb": "pause",
+      "entity": "subs",
+      "access": "write",
+      "confidence": "high",
+      "roles": [
+        "action.pause"
+      ],
+      "money": false,
+      "irreversible": false,
+      "idempotency_arg": null,
+      "required": [
+        "subscription_id",
+        "weeks"
+      ],
+      "id_args": {
+        "subscription_id": "subscription"
+      },
+      "money_args": [],
+      "enum_args": {},
+      "text_args": [],
+      "available_to": [
+        "app"
+      ],
+      "why": [
+        "write verb 'pause'"
+      ],
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "subscription_id": {
+            "type": "string"
+          },
+          "weeks": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "subscription_id",
+          "weeks"
+        ]
+      }
+    },
+    {
+      "name": "subs_skip_box",
+      "description": "Skip the box of a subscription for one ship date.",
+      "system": "subs",
+      "verb": "skip",
+      "entity": "box",
+      "access": "write",
+      "confidence": "high",
+      "roles": [
+        "action.skip"
+      ],
+      "money": false,
+      "irreversible": false,
+      "idempotency_arg": null,
+      "required": [
+        "subscription_id",
+        "ship_date"
+      ],
+      "id_args": {
+        "subscription_id": "subscription"
+      },
+      "money_args": [],
+      "enum_args": {},
+      "text_args": [],
+      "available_to": [
+        "app"
+      ],
+      "why": [
+        "write verb 'skip'"
+      ],
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "subscription_id": {
+            "type": "string"
+          },
+          "ship_date": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "subscription_id",
+          "ship_date"
+        ]
+      }
+    },
+    {
+      "name": "subs_swap_item",
+      "description": "Swap one item of a subscription for another.",
+      "system": "subs",
+      "verb": "swap",
+      "entity": "item",
+      "access": "write",
+      "confidence": "high",
+      "roles": [
+        "action.swap"
+      ],
+      "money": false,
+      "irreversible": false,
+      "idempotency_arg": null,
+      "required": [
+        "subscription_id",
+        "sku_out",
+        "sku_in"
+      ],
+      "id_args": {
+        "subscription_id": "subscription"
+      },
+      "money_args": [],
+      "enum_args": {},
+      "text_args": [],
+      "available_to": [
+        "app"
+      ],
+      "why": [
+        "write verb 'swap'"
+      ],
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "subscription_id": {
+            "type": "string"
+          },
+          "sku_out": {
+            "type": "string"
+          },
+          "sku_in": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "subscription_id",
+          "sku_out",
+          "sku_in"
+        ]
+      }
+    }
+  ],
+  "schema_map": [
+    {
+      "entity": "customer",
+      "path": "credits_this_month_cents",
+      "type": "int_cents",
+      "tool": "subs_get_customer",
+      "concept": null,
+      "examples": [
+        0
+      ],
+      "seen": 1
+    },
+    {
+      "entity": "customer",
+      "path": "id",
+      "type": "id",
+      "tool": "subs_get_customer",
+      "concept": null,
+      "examples": [
+        "C5"
+      ],
+      "seen": 1
+    },
+    {
+      "entity": "customer",
+      "path": "name",
+      "type": "text",
+      "tool": "subs_get_customer",
+      "concept": null,
+      "examples": [],
+      "seen": 1
+    },
+    {
+      "entity": "customer",
+      "path": "type",
+      "type": "enum",
+      "tool": "subs_get_customer",
+      "concept": null,
+      "examples": [
+        "founding"
+      ],
+      "seen": 1
+    },
+    {
+      "entity": "pack_box",
+      "path": "boxes[*].plan",
+      "type": "text",
+      "tool": "pack_list_boxes",
+      "concept": null,
+      "examples": [],
+      "seen": 1
+    },
+    {
+      "entity": "pack_box",
+      "path": "boxes[*].subscription_id",
+      "type": "id",
+      "tool": "pack_list_boxes",
+      "concept": null,
+      "examples": [
+        "S2",
+        "S20",
+        "S21"
+      ],
+      "seen": 1
+    },
+    {
+      "entity": "pack_box",
+      "path": "ship_date",
+      "type": "iso_date",
+      "tool": "pack_list_boxes",
+      "concept": null,
+      "examples": [
+        "2026-12-19"
+      ],
+      "seen": 1
+    },
+    {
+      "entity": "subscription",
+      "path": "box_price_cents",
+      "type": "int_cents",
+      "tool": "subs_get_subscription",
+      "concept": null,
+      "examples": [
+        6000
+      ],
+      "seen": 1
+    },
+    {
+      "entity": "subscription",
+      "path": "customer_id",
+      "type": "id",
+      "tool": "subs_get_subscription",
+      "concept": "customer_id",
+      "examples": [
+        "C1"
+      ],
+      "seen": 1
+    },
+    {
+      "entity": "subscription",
+      "path": "id",
+      "type": "id",
+      "tool": "subs_get_subscription",
+      "concept": null,
+      "examples": [
+        "S1"
+      ],
+      "seen": 1
+    },
+    {
+      "entity": "subscription",
+      "path": "items[*].allergens",
+      "type": "list",
+      "tool": "subs_get_subscription",
+      "concept": null,
+      "examples": [],
+      "seen": 1
+    },
+    {
+      "entity": "subscription",
+      "path": "items[*].name",
+      "type": "text",
+      "tool": "subs_get_subscription",
+      "concept": null,
+      "examples": [],
+      "seen": 1
+    },
+    {
+      "entity": "subscription",
+      "path": "items[*].sku",
+      "type": "id",
+      "tool": "subs_get_subscription",
+      "concept": null,
+      "examples": [
+        "SKU-PASTA",
+        "SKU-CURRY"
+      ],
+      "seen": 1
+    },
+    {
+      "entity": "subscription",
+      "path": "items[*].swap_to",
+      "type": "id",
+      "tool": "subs_get_subscription",
+      "concept": null,
+      "examples": [
+        "SKU-RICE",
+        ""
+      ],
+      "seen": 1
+    },
+    {
+      "entity": "subscription",
+      "path": "next_ship_date",
+      "type": "iso_date",
+      "tool": "subs_get_subscription",
+      "concept": null,
+      "examples": [
+        "2026-12-22"
+      ],
+      "seen": 1
+    },
+    {
+      "entity": "subscription",
+      "path": "plan",
+      "type": "text",
+      "tool": "subs_get_subscription",
+      "concept": null,
+      "examples": [],
+      "seen": 1
+    },
+    {
+      "entity": "subscription",
+      "path": "status",
+      "type": "enum",
+      "tool": "subs_get_subscription",
+      "concept": "status",
+      "examples": [
+        "active"
+      ],
+      "seen": 1
+    },
+    {
+      "entity": "ticket",
+      "path": "created_at",
+      "type": "iso_datetime",
+      "tool": "desk_get_ticket",
+      "concept": "created_at",
+      "examples": [
+        "2026-12-18T10:00:00-06:00"
+      ],
+      "seen": 1
+    },
+    {
+      "entity": "ticket",
+      "path": "customer_id",
+      "type": "id",
+      "tool": "desk_get_ticket",
+      "concept": "customer_id",
+      "examples": [
+        "C1"
+      ],
+      "seen": 1
+    },
+    {
+      "entity": "ticket",
+      "path": "id",
+      "type": "id",
+      "tool": "desk_get_ticket",
+      "concept": null,
+      "examples": [
+        "T1"
+      ],
+      "seen": 1
+    },
+    {
+      "entity": "ticket",
+      "path": "status",
+      "type": "enum",
+      "tool": "desk_get_ticket",
+      "concept": "status",
+      "examples": [
+        "open"
+      ],
+      "seen": 1
+    },
+    {
+      "entity": "ticket",
+      "path": "subscription_id",
+      "type": "id",
+      "tool": "desk_get_ticket",
+      "concept": null,
+      "examples": [
+        "S1"
+      ],
+      "seen": 1
+    },
+    {
+      "entity": "ticket",
+      "path": "text",
+      "type": "text",
+      "tool": "desk_get_ticket",
+      "concept": null,
+      "examples": [],
+      "seen": 1
+    }
+  ],
+  "policy_pages": [],
+  "probe": {
+    "calls": 0,
+    "seconds": 0.0,
+    "skipped": [],
+    "errors": []
+  },
+  "notes": []
+}

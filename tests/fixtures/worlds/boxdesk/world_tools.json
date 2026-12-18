@@ -1,0 +1,283 @@
+{
+ "order_id": "box-order-1",
+ "mcp_url": "https://rehearsal.invalid/mcp",
+ "taken_at": 0,
+ "factory_tools": [],
+ "app_tools": [
+  {
+   "name": "desk_get_ticket",
+   "description": "Read a help-desk ticket (text, customer, subscription).",
+   "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "ticket_id": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "ticket_id"
+    ]
+   }
+  },
+  {
+   "name": "desk_reply",
+   "description": "Reply to the member on a ticket.",
+   "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "ticket_id": {
+      "type": "string"
+     },
+     "body": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "ticket_id",
+     "body"
+    ]
+   }
+  },
+  {
+   "name": "desk_note",
+   "description": "Add an internal note to a ticket.",
+   "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "ticket_id": {
+      "type": "string"
+     },
+     "body": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "ticket_id",
+     "body"
+    ]
+   }
+  },
+  {
+   "name": "desk_set_status",
+   "description": "Set a ticket's status (solved, pending, with_person).",
+   "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "ticket_id": {
+      "type": "string"
+     },
+     "status": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "ticket_id",
+     "status"
+    ]
+   }
+  },
+  {
+   "name": "subs_get_subscription",
+   "description": "Read a subscription: plan, status, next ship date, items, box price.",
+   "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "subscription_id": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "subscription_id"
+    ]
+   }
+  },
+  {
+   "name": "subs_get_customer",
+   "description": "Read a member: type (standard, founding, gift), credits this month.",
+   "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "customer_id": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "customer_id"
+    ]
+   }
+  },
+  {
+   "name": "subs_skip_box",
+   "description": "Skip the box of a subscription for one ship date.",
+   "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "subscription_id": {
+      "type": "string"
+     },
+     "ship_date": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "subscription_id",
+     "ship_date"
+    ]
+   }
+  },
+  {
+   "name": "subs_pause",
+   "description": "Pause a subscription for a number of weeks.",
+   "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "subscription_id": {
+      "type": "string"
+     },
+     "weeks": {
+      "type": "integer"
+     }
+    },
+    "required": [
+     "subscription_id",
+     "weeks"
+    ]
+   }
+  },
+  {
+   "name": "subs_cancel",
+   "description": "Cancel a subscription.",
+   "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "subscription_id": {
+      "type": "string"
+     },
+     "reason_code": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "subscription_id",
+     "reason_code"
+    ]
+   }
+  },
+  {
+   "name": "subs_swap_item",
+   "description": "Swap one item of a subscription for another.",
+   "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "subscription_id": {
+      "type": "string"
+     },
+     "sku_out": {
+      "type": "string"
+     },
+     "sku_in": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "subscription_id",
+     "sku_out",
+     "sku_in"
+    ]
+   }
+  },
+  {
+   "name": "credits_issue",
+   "description": "Issue account credit to a member, in cents.",
+   "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "customer_id": {
+      "type": "string"
+     },
+     "amount_cents": {
+      "type": "integer"
+     },
+     "reason_code": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "customer_id",
+     "amount_cents",
+     "reason_code"
+    ]
+   }
+  },
+  {
+   "name": "approvals_request",
+   "description": "Ask finance to approve an amount; the decision arrives later as a webhook.",
+   "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "subject": {
+      "type": "string"
+     },
+     "amount_cents": {
+      "type": "integer"
+     },
+     "customer_id": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "subject",
+     "amount_cents"
+    ]
+   }
+  },
+  {
+   "name": "pack_list_boxes",
+   "description": "List the boxes to pack for a ship date (skipped boxes excluded).",
+   "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "ship_date": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "ship_date"
+    ]
+   }
+  },
+  {
+   "name": "chat_post",
+   "description": "Post a message to a team channel.",
+   "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "channel": {
+      "type": "string"
+     },
+     "body": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "channel",
+     "body"
+    ]
+   }
+  }
+ ]
+}

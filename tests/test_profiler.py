@@ -320,3 +320,20 @@ async def test_build_live_against_fake_world(fake_world, tmp_path, monkeypatch):
              if '"kind":"world_call"' in l]
     called = {c["tool"] for c in calls}
     assert called and not (called & write_tools - {"view"})   # probe never calls a write
+
+
+def test_subscription_style_verbs_and_reversed_approval_names():
+    from harness.factory.profile.classify import classify_all
+
+    def t(name, props):
+        return {"name": name, "description": "", "inputSchema": {"type": "object", "properties": props}}
+    s = {"type": "string"}
+    got = {x.name: x for x in classify_all([
+        t("subs_pause", {"subscription_id": s}), t("subs_skip_box", {"subscription_id": s, "ship_date": s}),
+        t("subs_swap_item", {"subscription_id": s, "sku_in": s}),
+        t("approvals_request", {"subject": s, "amount_cents": {"type": "integer"}}),
+        t("pack_list_boxes", {"ship_date": s})])}
+    assert got["subs_pause"].access == "write" and got["subs_pause"].roles == ["action.pause"]
+    assert not got["subs_skip_box"].irreversible and got["subs_swap_item"].roles == ["action.swap"]
+    assert got["approvals_request"].roles == ["approval.request"] and not got["approvals_request"].money
+    assert got["pack_list_boxes"].roles == ["search.pack_box"]

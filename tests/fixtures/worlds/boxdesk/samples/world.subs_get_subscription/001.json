@@ -1,0 +1,36 @@
+{
+ "args": {
+  "subscription_id": "S1"
+ },
+ "result": {
+  "ok": true,
+  "data": {
+   "status": "ok",
+   "response": {
+    "id": "S1",
+    "customer_id": "C1",
+    "plan": "classic",
+    "status": "active",
+    "next_ship_date": "2026-12-22",
+    "box_price_cents": 6000,
+    "items": [
+     {
+      "sku": "SKU-PASTA",
+      "name": "Pasta kit",
+      "allergens": [
+       "gluten"
+      ],
+      "swap_to": "SKU-RICE"
+     },
+     {
+      "sku": "SKU-CURRY",
+      "name": "Curry kit",
+      "allergens": [],
+      "swap_to": ""
+     }
+    ]
+   }
+  },
+  "error": null
+ }
+}
