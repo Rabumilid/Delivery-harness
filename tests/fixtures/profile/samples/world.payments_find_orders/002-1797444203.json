@@ -1,0 +1,8 @@
+{
+  "args": {
+    "query": "customer@example.test"
+  },
+  "result": {
+    "order_ids": []
+  }
+}

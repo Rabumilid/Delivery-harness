@@ -1,0 +1,414 @@
+[
+  {
+    "entity": "customer_return",
+    "path": "count",
+    "type": "int",
+    "tool": "helpdesk_customer_returns",
+    "concept": null,
+    "examples": [
+      0
+    ],
+    "seen": 5
+  },
+  {
+    "entity": "customer_return",
+    "path": "customer",
+    "type": "id",
+    "tool": "helpdesk_customer_returns",
+    "concept": "customer_id",
+    "examples": [
+      "cust-108",
+      "cust-118",
+      "cust-133"
+    ],
+    "seen": 5
+  },
+  {
+    "entity": "customer_return",
+    "path": "days",
+    "type": "int",
+    "tool": "helpdesk_customer_returns",
+    "concept": null,
+    "examples": [
+      90
+    ],
+    "seen": 5
+  },
+  {
+    "entity": "customer_return",
+    "path": "returns",
+    "type": "list",
+    "tool": "helpdesk_customer_returns",
+    "concept": null,
+    "examples": [],
+    "seen": 5
+  },
+  {
+    "entity": "order",
+    "path": "customer",
+    "type": "id",
+    "tool": "payments_get_order",
+    "concept": "customer_id",
+    "examples": [
+      "cust-131",
+      "cust-101",
+      "cust-102"
+    ],
+    "seen": 5
+  },
+  {
+    "entity": "order",
+    "path": "delivered_on",
+    "type": "iso_date",
+    "tool": "payments_get_order",
+    "concept": "delivered_at",
+    "examples": [
+      "2026-12-08",
+      "2026-12-01",
+      "2026-11-28"
+    ],
+    "seen": 5
+  },
+  {
+    "entity": "order",
+    "path": "dispute_open",
+    "type": "bool",
+    "tool": "payments_get_order",
+    "concept": null,
+    "examples": [
+      false
+    ],
+    "seen": 5
+  },
+  {
+    "entity": "order",
+    "path": "email",
+    "type": "email",
+    "tool": "payments_get_order",
+    "concept": "email",
+    "examples": [],
+    "seen": 5
+  },
+  {
+    "entity": "order",
+    "path": "gift",
+    "type": "bool",
+    "tool": "payments_get_order",
+    "concept": null,
+    "examples": [
+      false
+    ],
+    "seen": 5
+  },
+  {
+    "entity": "order",
+    "path": "id",
+    "type": "id",
+    "tool": "payments_get_order",
+    "concept": null,
+    "examples": [
+      "HO-131",
+      "HO-101",
+      "HO-102"
+    ],
+    "seen": 5
+  },
+  {
+    "entity": "order",
+    "path": "lines[*]",
+    "type": "collection",
+    "tool": "payments_get_order",
+    "concept": null,
+    "examples": [],
+    "seen": 5
+  },
+  {
+    "entity": "order",
+    "path": "lines[*].credited",
+    "type": "int_cents",
+    "tool": "payments_get_order",
+    "concept": null,
+    "examples": [
+      0
+    ],
+    "seen": 5
+  },
+  {
+    "entity": "order",
+    "path": "lines[*].final_sale",
+    "type": "bool",
+    "tool": "payments_get_order",
+    "concept": null,
+    "examples": [
+      false
+    ],
+    "seen": 5
+  },
+  {
+    "entity": "order",
+    "path": "lines[*].line_id",
+    "type": "id",
+    "tool": "payments_get_order",
+    "concept": null,
+    "examples": [
+      "L1",
+      "SHIP"
+    ],
+    "seen": 5
+  },
+  {
+    "entity": "order",
+    "path": "lines[*].list_price",
+    "type": "int_cents",
+    "tool": "payments_get_order",
+    "concept": null,
+    "examples": [
+      2400,
+      18000,
+      42000
+    ],
+    "seen": 5
+  },
+  {
+    "entity": "order",
+    "path": "lines[*].name",
+    "type": "text",
+    "tool": "payments_get_order",
+    "concept": null,
+    "examples": [],
+    "seen": 5
+  },
+  {
+    "entity": "order",
+    "path": "lines[*].paid",
+    "type": "int_cents",
+    "tool": "payments_get_order",
+    "concept": null,
+    "examples": [
+      2400,
+      18000,
+      42000
+    ],
+    "seen": 5
+  },
+  {
+    "entity": "order",
+    "path": "lines[*].parts",
+    "type": "list",
+    "tool": "payments_get_order",
+    "concept": null,
+    "examples": [],
+    "seen": 5
+  },
+  {
+    "entity": "order",
+    "path": "lines[*].qty",
+    "type": "int",
+    "tool": "payments_get_order",
+    "concept": null,
+    "examples": [
+      1
+    ],
+    "seen": 5
+  },
+  {
+    "entity": "order",
+    "path": "lines[*].refunded",
+    "type": "int_cents",
+    "tool": "payments_get_order",
+    "concept": null,
+    "examples": [
+      0
+    ],
+    "seen": 5
+  },
+  {
+    "entity": "order",
+    "path": "lines[*].remaining",
+    "type": "int_cents",
+    "tool": "payments_get_order",
+    "concept": null,
+    "examples": [
+      2400,
+      18000,
+      42000
+    ],
+    "seen": 5
+  },
+  {
+    "entity": "order",
+    "path": "lines[*].sku",
+    "type": "text",
+    "tool": "payments_get_order",
+    "concept": null,
+    "examples": [],
+    "seen": 5
+  },
+  {
+    "entity": "order",
+    "path": "order_ids",
+    "type": "list",
+    "tool": "payments_find_orders",
+    "concept": null,
+    "examples": [],
+    "seen": 2
+  },
+  {
+    "entity": "ticket",
+    "path": "merged_into",
+    "type": "unknown",
+    "tool": "helpdesk_get_ticket",
+    "concept": null,
+    "examples": [
+      ""
+    ],
+    "seen": 5
+  },
+  {
+    "entity": "ticket",
+    "path": "notes",
+    "type": "int",
+    "tool": "helpdesk_get_ticket",
+    "concept": null,
+    "examples": [
+      0
+    ],
+    "seen": 3
+  },
+  {
+    "entity": "ticket",
+    "path": "replies",
+    "type": "int",
+    "tool": "helpdesk_get_ticket",
+    "concept": null,
+    "examples": [
+      0
+    ],
+    "seen": 5
+  },
+  {
+    "entity": "ticket",
+    "path": "text",
+    "type": "text",
+    "tool": "helpdesk_get_ticket",
+    "concept": null,
+    "examples": [],
+    "seen": 5
+  },
+  {
+    "entity": "ticket",
+    "path": "ticket.channel",
+    "type": "enum",
+    "tool": "helpdesk_get_ticket",
+    "concept": null,
+    "examples": [
+      "email"
+    ],
+    "seen": 5
+  },
+  {
+    "entity": "ticket",
+    "path": "ticket.created_at",
+    "type": "iso_datetime",
+    "tool": "helpdesk_get_ticket",
+    "concept": "created_at",
+    "examples": [
+      "2026-12-14T08:10:00-05:00",
+      "2026-12-14T08:20:00-05:00",
+      "2026-12-14T08:40:00-05:00"
+    ],
+    "seen": 3
+  },
+  {
+    "entity": "ticket",
+    "path": "ticket.customer",
+    "type": "id",
+    "tool": "helpdesk_get_ticket",
+    "concept": "customer_id",
+    "examples": [
+      "cust-cko-1",
+      "cust-cko-2",
+      "cust-131"
+    ],
+    "seen": 5
+  },
+  {
+    "entity": "ticket",
+    "path": "ticket.email",
+    "type": "email",
+    "tool": "helpdesk_get_ticket",
+    "concept": "email",
+    "examples": [],
+    "seen": 3
+  },
+  {
+    "entity": "ticket",
+    "path": "ticket.id",
+    "type": "id",
+    "tool": "helpdesk_get_ticket",
+    "concept": null,
+    "examples": [
+      "CK-1",
+      "CK-2",
+      "TK-131"
+    ],
+    "seen": 5
+  },
+  {
+    "entity": "ticket",
+    "path": "ticket.kind",
+    "type": "enum",
+    "tool": "helpdesk_get_ticket",
+    "concept": null,
+    "examples": [
+      "message"
+    ],
+    "seen": 2
+  },
+  {
+    "entity": "ticket",
+    "path": "ticket.order_id",
+    "type": "id",
+    "tool": "helpdesk_get_ticket",
+    "concept": null,
+    "examples": [
+      "CKO-1",
+      "CKO-2",
+      "HO-131"
+    ],
+    "seen": 5
+  },
+  {
+    "entity": "ticket",
+    "path": "ticket.status",
+    "type": "enum",
+    "tool": "helpdesk_get_ticket",
+    "concept": "status",
+    "examples": [
+      "open"
+    ],
+    "seen": 5
+  },
+  {
+    "entity": "ticket",
+    "path": "ticket.text",
+    "type": "text",
+    "tool": "helpdesk_get_ticket",
+    "concept": null,
+    "examples": [],
+    "seen": 5
+  },
+  {
+    "entity": "ticket",
+    "path": "ticket_id",
+    "type": "id",
+    "tool": "helpdesk_get_ticket",
+    "concept": null,
+    "examples": [
+      "CK-1",
+      "CK-2",
+      "TK-131"
+    ],
+    "seen": 5
+  }
+]

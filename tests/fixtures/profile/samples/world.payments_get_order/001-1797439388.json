@@ -1,0 +1,30 @@
+{
+  "args": {
+    "order_id": "HO-131"
+  },
+  "result": {
+    "order": {
+      "id": "HO-131",
+      "customer": "cust-131",
+      "email": "customer@example.test",
+      "delivered_on": "2026-12-08",
+      "gift": false,
+      "dispute_open": false,
+      "lines": {
+        "L1": {
+          "line_id": "L1",
+          "sku": "hiking-socks",
+          "name": "Hiking socks 3-pack",
+          "qty": 1,
+          "paid": 2400,
+          "list_price": 2400,
+          "final_sale": false,
+          "parts": [],
+          "refunded": 0,
+          "credited": 0,
+          "remaining": 2400
+        }
+      }
+    }
+  }
+}

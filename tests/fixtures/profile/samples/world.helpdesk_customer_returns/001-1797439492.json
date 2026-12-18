@@ -1,0 +1,12 @@
+{
+  "args": {
+    "customer": "cust-108",
+    "days": 90
+  },
+  "result": {
+    "count": 0,
+    "customer": "cust-108",
+    "days": 90,
+    "returns": []
+  }
+}

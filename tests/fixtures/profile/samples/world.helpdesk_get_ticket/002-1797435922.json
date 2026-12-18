@@ -1,0 +1,30 @@
+{
+  "args": {
+    "ticket_id": "CK-2"
+  },
+  "result": {
+    "ok": true,
+    "data": {
+      "status": "ok",
+      "replayed": false,
+      "response": {
+        "merged_into": "",
+        "replies": 0,
+        "text": "redacted customer text",
+        "ticket": {
+          "id": "CK-2",
+          "customer": "cust-cko-2",
+          "order_id": "CKO-2",
+          "channel": "email",
+          "kind": "message",
+          "text": "redacted customer text",
+          "status": "open"
+        },
+        "ticket_id": "CK-2"
+      },
+      "tool": "helpdesk_get_ticket"
+    },
+    "error": null,
+    "grade": null
+  }
+}

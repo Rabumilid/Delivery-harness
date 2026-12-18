@@ -1,0 +1,22 @@
+{
+  "args": {
+    "ticket_id": "TK-131"
+  },
+  "result": {
+    "merged_into": "",
+    "notes": 0,
+    "replies": 0,
+    "text": "redacted customer text",
+    "ticket": {
+      "id": "TK-131",
+      "customer": "cust-131",
+      "email": "customer@example.test",
+      "order_id": "HO-131",
+      "channel": "email",
+      "text": "redacted customer text",
+      "status": "open",
+      "created_at": "2026-12-14T08:10:00-05:00"
+    },
+    "ticket_id": "TK-131"
+  }
+}
