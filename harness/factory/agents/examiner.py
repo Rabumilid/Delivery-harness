@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field, ValidationError
 from harness import events
 from harness.factory.agents import common as C
 from harness.factory.agents.common import Services
-from harness.factory.agents.planner import load_mold
+from harness.factory.agents.planner import calc_rules, load_mold
 from harness.factory.agents.spec import MOLD_SPEC, SCENARIO_SPEC
 from harness.factory.orchestrator import StageCtx, StageResult
 from harness.kernel.mold import Mold
@@ -130,6 +130,15 @@ def changed_rules(old: Mold | None, new: Mold) -> set[str]:
         text = json.dumps(r.model_dump(by_alias=True))
         if any(f'"{n}"' in text for n in moved):
             changed.add(r.id)
+    oldc = {c.name: C.h(c.model_dump()) for c in old.calcs}
+    users = calc_rules(new)                 # rules using a calc (directly or through derive)
+    for c in new.calcs:
+        inputs = json.dumps(c.model_dump())
+        if oldc.get(c.name) != C.h(c.model_dump()) or any(n in inputs for n in moved):
+            changed |= set(users.get(c.name, []))
+    for v, expr in new.derive.items():      # rules using a derived value that reads a moved param
+        if any(f'"{n}"' in json.dumps(expr) for n in moved):
+            changed |= {r.id for r in new.rules if f'"var": "{v}"' in json.dumps(r.model_dump(by_alias=True))}
     if moved and new.approvals and new.approvals.param in moved:
         changed |= {r.id for r in new.rules if '"approval": true' in json.dumps(r.model_dump(by_alias=True))}
     return changed
