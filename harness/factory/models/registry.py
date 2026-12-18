@@ -1,0 +1,192 @@
+"""Model registry (config/models.yaml) and routing policy (config/routing.yaml).
+
+Only env variable NAMES are stored in config; values are resolved here at call time and never
+logged. Sim Hours gateway models (SIMHOURS_MODEL_* env) are added automatically.
+"""
+from __future__ import annotations
+
+import hashlib
+import os
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from harness import config
+
+CONFIG_DIR = Path(os.environ.get("FACTORY_CONFIG_DIR", config.ROOT / "config"))
+TIERS = ("high", "mid", "fast")
+
+
+def setting(name: str) -> str:
+    """Env first, then .env; stripped. Never logged."""
+    from dotenv import dotenv_values
+    val = os.environ.get(name)
+    if val is None and config.DOTENV_PATH.exists():
+        val = dotenv_values(config.DOTENV_PATH).get(name)
+    return (val or "").strip()
+
+
+@dataclass
+class ModelSpec:
+    id: str                      # registry id (stable name used in routing.yaml)
+    provider: str                # independence unit for the examiner rule
+    api: str                     # openai | anthropic | scripted
+    model: str                   # model id sent to the API
+    tiers: list[str]
+    base_url_env: str = ""
+    key_env: str = ""
+    capabilities: dict[str, Any] = field(default_factory=dict)
+    price_in: float | None = None   # USD per 1M input tokens
+    price_out: float | None = None
+    rpm: int = 30
+
+    @property
+    def base_url(self) -> str:
+        return setting(self.base_url_env) if self.base_url_env else ""
+
+    @property
+    def api_key(self) -> str:
+        return setting(self.key_env) if self.key_env else ""
+
+    def configured(self) -> bool:
+        if self.api not in ("openai", "anthropic"):  # scripted / in-process providers
+            return True
+        return bool(self.base_url and self.api_key)
+
+
+@dataclass
+class Registry:
+    models: dict[str, ModelSpec]
+    estimate_in: float = 3.0
+    estimate_out: float = 15.0
+
+    def cost(self, m: ModelSpec, tokens_in: int, tokens_out: int) -> tuple[float, bool]:
+        """(USD, estimated). Unknown price -> defaults.estimate_price_per_mtok, estimated=True."""
+        estimated = m.price_in is None or m.price_out is None
+        pin = self.estimate_in if m.price_in is None else m.price_in
+        pout = self.estimate_out if m.price_out is None else m.price_out
+        return round((tokens_in * pin + tokens_out * pout) / 1_000_000, 6), estimated
+
+    def in_tier(self, tier: str, provider: str | None = None) -> list[ModelSpec]:
+        out = [m for m in self.models.values() if tier in m.tiers
+               and (provider is None or m.provider == provider)]
+        # cheapest first (unknown price sorts after known), then id for determinism
+        return sorted(out, key=lambda m: (m.price_in is None, m.price_in or 0.0, m.id))
+
+
+def _gateway_tier(model_id: str) -> list[str]:
+    s = model_id.lower()
+    if re.search(r"flash|mini|haiku|lite|nano|small|fast", s):
+        return ["fast", "mid"]
+    if re.search(r"opus|pro|large|ultra", s):
+        return ["high", "mid"]
+    return ["mid"]
+
+
+def gateway_models() -> list[ModelSpec]:
+    """Sim Hours sandbox gateway: one entry per configured base URL. The model id comes from
+    SIMHOURS_MODEL_OPENAI_MODEL / SIMHOURS_MODEL_ANTHROPIC_MODEL when given (else 'default');
+    more can be added after listing /models (add_listed)."""
+    out: list[ModelSpec] = []
+    if not setting("SIMHOURS_MODEL_API_KEY"):
+        return out
+    for api, env_base, env_model in (
+            ("openai", "SIMHOURS_MODEL_OPENAI_BASE_URL", "SIMHOURS_MODEL_OPENAI_MODEL"),
+            ("anthropic", "SIMHOURS_MODEL_ANTHROPIC_BASE_URL", "SIMHOURS_MODEL_ANTHROPIC_MODEL")):
+        if setting(env_base):
+            mid = setting(env_model) or "default"
+            out.append(ModelSpec(id=f"simhours-{api}:{mid}", provider=f"simhours-{api}", api=api,
+                                 model=mid, tiers=_gateway_tier(mid), base_url_env=env_base,
+                                 key_env="SIMHOURS_MODEL_API_KEY",
+                                 capabilities={"json_mode": api == "openai"}))
+    return out
+
+
+def load_registry(path: Path | None = None, *, include_gateway: bool = True) -> Registry:
+    data = yaml.safe_load((path or CONFIG_DIR / "models.yaml").read_text()) or {}
+    est = (data.get("defaults") or {}).get("estimate_price_per_mtok") or {}
+    models: dict[str, ModelSpec] = {}
+    for mid, e in (data.get("models") or {}).items():
+        price = e.get("price_per_mtok") or {}
+        model = setting(e["model_env"]) if e.get("model_env") else ""
+        tiers = [t for t in e.get("tiers", []) if t in TIERS]
+        models[mid] = ModelSpec(
+            id=mid, provider=e["provider"], api=e.get("api", "openai"),
+            model=model or e.get("model", mid), tiers=tiers,
+            base_url_env=e.get("base_url_env", ""), key_env=e.get("key_env", ""),
+            capabilities=e.get("capabilities") or {}, price_in=price.get("input"),
+            price_out=price.get("output"), rpm=int(e.get("rpm", 30)))
+    if include_gateway:
+        for m in gateway_models():
+            models.setdefault(m.id, m)
+    return Registry(models=models, estimate_in=float(est.get("input", 3.0)),
+                    estimate_out=float(est.get("output", 15.0)))
+
+
+@dataclass
+class StagePolicy:
+    name: str
+    chain: list[str]
+    timeout_s: float
+    reason: str
+    safe_fallback: str | None = None
+    exclude_builder_providers: bool = False
+    reasoning_effort: str | None = None  # low | medium | high; sent where the model supports it
+
+
+@dataclass
+class RoutingPolicy:
+    stages: dict[str, StagePolicy]
+    critical_stages: set[str]
+    budget_usd: float
+    kill_switch_file: Path
+    fast_tier_from: float
+    critical_only_from: float
+    breaker_errors: int
+    breaker_window_s: float
+    breaker_open_s: float
+    rl_retries: int
+    rl_base_s: float
+    rl_max_s: float
+    max_escalations: int
+    content_hash: str
+    last_change_reason: str
+
+    def stage(self, name: str) -> StagePolicy:
+        if name not in self.stages:
+            raise KeyError(f"no routing policy for stage {name!r}")
+        return self.stages[name]
+
+
+def load_routing(path: Path | None = None) -> RoutingPolicy:
+    p = path or CONFIG_DIR / "routing.yaml"
+    raw = p.read_text()
+    data = yaml.safe_load(raw) or {}
+    b = data.get("budget") or {}
+    br = data.get("breaker") or {}
+    rl = data.get("rate_limit") or {}
+    budget = float(setting("SIMHOURS_BUDGET_USD") or b.get("usd", 5.0))
+    ks = Path(b.get("kill_switch_file", "var/MODELS_OFF"))
+    if not ks.is_absolute():
+        ks = config.ROOT / ks
+    stages = {}
+    for name, s in (data.get("stages") or {}).items():
+        stages[name] = StagePolicy(name=name, chain=list(s["chain"]),
+                                   timeout_s=float(s.get("timeout_s", 60)),
+                                   reason=s.get("reason", ""), safe_fallback=s.get("safe_fallback"),
+                                   exclude_builder_providers=bool(s.get("exclude_builder_providers")),
+                                   reasoning_effort=s.get("reasoning_effort"))
+    changelog = data.get("changelog") or []
+    return RoutingPolicy(
+        stages=stages, critical_stages=set(data.get("critical_stages") or []), budget_usd=budget,
+        kill_switch_file=ks, fast_tier_from=float(b.get("fast_tier_from", 0.7)),
+        critical_only_from=float(b.get("critical_only_from", 0.9)),
+        breaker_errors=int(br.get("errors", 3)), breaker_window_s=float(br.get("window_s", 60)),
+        breaker_open_s=float(br.get("open_s", 120)), rl_retries=int(rl.get("retries", 2)),
+        rl_base_s=float(rl.get("base_s", 1.0)), rl_max_s=float(rl.get("max_s", 20.0)),
+        max_escalations=int(data.get("max_escalations", 2)),
+        content_hash=hashlib.sha256(raw.encode()).hexdigest()[:16],
+        last_change_reason=(changelog[-1].get("reason", "") if changelog else ""))
