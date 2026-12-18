@@ -19,12 +19,14 @@ from harness.factory.agents import common as C
 from harness.factory.agents.common import Services
 from harness.factory.agents.planner import calc_rules, load_mold
 from harness.factory.agents.shapes import conform_fixtures, normalise_expect, result_skeletons
+from harness.factory.agents.template_checks import SOURCE as TEMPLATE_SOURCE, template_scenarios
 from harness.factory.agents.spec import MOLD_SPEC, SCENARIO_SPEC
 from harness.factory.orchestrator import StageCtx, StageResult
 from harness.kernel.mold import Mold
 
 ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$")
-MAX_SCENARIOS = 24
+MAX_SCENARIOS = 40
+BATCH_RULES = 4
 
 EXAMINER_SYSTEM = (
     "You are an independent tester. You never see the implementation. From the mold (the client's "
@@ -160,6 +162,11 @@ def _user(m: Mold, prof, man: dict[str, Any], only: set[str] | None) -> str:
     d = m.model_dump(by_alias=True, exclude_defaults=True)
     slim = {k: d[k] for k in keep if k in d}
     slim["handoff"] = m.handoff.model_dump()          # defaults matter: the status value is checked
+    others = ""
+    if only is not None:
+        slim["rules"] = [r for r in d.get("rules") or [] if r.get("id") in only]
+        others = "\n".join(f"{r.id} p={r.priority} kind={r.kind} when={C.clip(json.dumps(r.when), 140)}"
+                           for r in m.rules if r.id not in only)
     reads = "\n".join(f"{role} -> {b['tool']}" for role, b in (man.get("reads") or {}).items())
     binds = "\n".join(f"{e}: {b['tool']}({', '.join(f'{a}={s}' for a, s in b['args'].items())})"
                       for e, b in (man.get("bindings") or {}).items())
@@ -172,7 +179,9 @@ def _user(m: Mold, prof, man: dict[str, Any], only: set[str] | None) -> str:
              "READ TOOL RESULTS (a fixture result has exactly this nesting; change values only):",
              result_skeletons(prof, read_tools)]
     if only is not None:
-        parts.append("WRITE SCENARIOS ONLY FOR RULES: " + ", ".join(sorted(only)))
+        if others:
+            parts += ["OTHER RULES (tried in priority order too; make sure they do not match first):", others]
+        parts.append("WRITE 1-2 SCENARIOS PER RULE, ONLY FOR: " + ", ".join(sorted(only)) + " (max 8)")
     return "\n".join(parts)
 
 
@@ -202,27 +211,53 @@ async def run_examining(svc: Services, ctx: StageCtx) -> StageResult:
     new: list[Scenario] = []
     dropped: list[dict[str, Any]] = []
     model = provider = maker = None
+    by: dict[str, dict[str, Any]] = {}
+    batches = templates = 0
     if changed:
-        def validate(d: Any) -> None:
-            g, _ = parse_scenarios(d, m, read_tools, prof)
-            if not g:
-                raise ValueError("no valid scenario in the output")
-        try:
-            res = await C.model_json(svc, ctx, "examiner", EXAMINER_SYSTEM, _user(m, prof, man, only),
-                                     validate=validate)
-            new, dropped = parse_scenarios(res.data, m, read_tools, prof)
+        todo = [r.id for r in m.rules if r.id in changed]
+        for i in range(0, len(todo), BATCH_RULES):          # small batches: short outputs, free-tier TPM
+            batch = set(todo[i:i + BATCH_RULES])
+            if ctx.left() < 30:
+                events.log("examiner.out_of_time", order_id=ctx.order_id, rules=sorted(batch))
+                break
+
+            def validate(d: Any, batch: set[str] = batch) -> None:
+                g, _ = parse_scenarios(d, m, read_tools, prof)
+                if not g:
+                    raise ValueError("no valid scenario in the output")
+            try:
+                res = await C.model_json(svc, ctx, "examiner", EXAMINER_SYSTEM, _user(m, prof, man, batch),
+                                         validate=validate)
+            except StageFallback as e:
+                events.log("examiner.batch_fallback", order_id=ctx.order_id, rules=sorted(batch), reason=e.reason)
+                continue
+            batches += 1
+            got, dr = parse_scenarios(res.data, m, read_tools, prof)
             model, provider = res.model_id, res.provider
             spec = svc.router(ctx.order.get("run_id") or "", ctx.product_id).registry.models.get(model)
             maker = getattr(spec, "maker", None)
-        except StageFallback as e:
-            events.log("examiner.fallback", order_id=ctx.order_id, reason=e.reason)
+            got = [s for s in got if s.id not in by]          # a batch may repeat an earlier id
+            for s in got:
+                by[s.id] = {"source": "model", "model": model, "provider": provider, "maker": maker}
+            new += got
+            dropped += dr
+        covered = {r for s in kept + new for r in s.rules}
+        missing = {r for r in changed if r not in covered}
+        if missing:                                          # last fallback only, and logged as such
+            tpl, _ = parse_scenarios({"scenarios": template_scenarios(m, prof, man, missing)}, m, read_tools)
+            for s in tpl:
+                by[s.id] = {"source": TEMPLATE_SOURCE, "model": None, "provider": None, "maker": None}
+            new += tpl
+            templates = len(tpl)
+            events.log("examiner.template_checks", order_id=ctx.order_id, rules=sorted(missing), written=templates)
     taken = {s.id for s in kept}
     for s in new:
+        src = by.get(s.id, {"source": "model", "model": model, "provider": provider, "maker": maker})
         sid = s.id if s.id not in taken else f"{s.id}-{m.version}"
         s.id = sid
         taken.add(sid)
         rec = s.model_dump(exclude_defaults=True)
-        rec["_by"] = {"model": model, "provider": provider, "maker": maker, "mold_version": m.version}
+        rec["_by"] = {**src, "mold_version": m.version}
         C.write_json(hdir / f"{re.sub(r'[^A-Za-z0-9_.-]', '_', sid)}.json", rec)
     allsc = kept + new
     coverage = {r: sorted(s.id for s in allsc if r in s.rules) for r in sorted(rule_ids)}
@@ -231,11 +266,13 @@ async def run_examining(svc: Services, ctx: StageCtx) -> StageResult:
                                                  "uncovered": uncovered})
     meta = {"mold_version": m.version, "mold": m.model_dump(by_alias=True, exclude_defaults=True),
             "last_model": model, "last_provider": provider, "last_maker": maker, "at": time.time(),
-            "dropped": dropped[:30], "kept": len(kept), "new": len(new)}
+            "dropped": dropped[:30], "kept": len(kept), "new": len(new), "batches": batches,
+            "by_model": len(new) - templates, "by_template": templates}
     C.write_json(meta_p, meta)
     sha = await C.commit(svc, checks, ctx, "examining",
                          body=f"{len(new)} new, {len(kept)} kept, {len(uncovered)} rule(s) uncovered")
-    note = (f"holdouts: {len(new)} new ({model or 'no model'}), {len(kept)} kept, "
+    note = (f"holdouts: {len(new) - templates} by model ({model or 'none'}), {templates} by template, {len(kept)} kept, "
             f"{len(dropped)} dropped, {len(uncovered)} rule(s) uncovered")
     return StageResult("ok", {"checks_dir": str(checks.path), "holdouts": len(allsc),
+                              "by_model": len(new) - templates, "by_template": templates,
                               "uncovered": uncovered[:30]}, note=note, commit_sha=sha)

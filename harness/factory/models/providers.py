@@ -59,6 +59,9 @@ def _http_error(r: httpx.Response) -> ProviderError:
         return ProviderError("rate_limit", msg, 429, retry_after)
     if r.status_code >= 500 or r.status_code == 408:
         return ProviderError("transient", msg, r.status_code)
+    if r.status_code == 400 and "generate json" in msg.lower():
+        # the provider's JSON mode rejected the model's own output (often cut off): try the next model
+        return ProviderError("transient", msg, r.status_code)
     return ProviderError("fatal", msg, r.status_code)
 
 

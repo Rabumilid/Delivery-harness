@@ -57,8 +57,10 @@ async def main() -> int:
     ap.add_argument("--budget", default="")
     ap.add_argument("--minutes", type=float, default=60.0)
     ap.add_argument("--request", default="")
+    ap.add_argument("--cache", action="store_true", help="allow cached model answers (default: every call is real)")
     args = ap.parse_args()
     os.environ["FACTORY_REHEARSAL"] = "1"
+    os.environ["FACTORY_MODEL_CACHE"] = "1" if args.cache else "0"
     if args.budget:
         os.environ["RUN_BUDGET_USD"] = args.budget
 
@@ -114,6 +116,22 @@ async def main() -> int:
     for r in db.query("SELECT stage, model, outcome, COUNT(*) n, ROUND(SUM(latency_s),1) s FROM model_calls"
                       " WHERE run_id=? GROUP BY stage, model, outcome ORDER BY stage", (run_id,)):
         print(f"  {r['stage']:<12} {r['model']:<24} {r['outcome']:<12} x{r['n']}  {r['s']} s")
+    repo, checks = root / "repos" / product, root / "checks" / (product + "-checks")
+    conv = list((repo / "conversations").glob("*.jsonl"))
+    asked = sum(1 for f in conv for line in f.read_text().splitlines() if line.strip())
+    personas = {json.loads(line).get("persona") for f in conv for line in f.read_text().splitlines() if line.strip()}
+    meta = json.loads((checks / "meta.json").read_text()) if (checks / "meta.json").exists() else {}
+    gates = sorted((checks / "gate").glob("*.json"), key=lambda p: p.stat().st_mtime) if (checks / "gate").exists() else []
+    last = json.loads(gates[-1].read_text()) if gates else {}
+    print(f"\nquestions asked: {asked} (to {len(personas)} personas, scripted answers)")
+    print(f"checks written: {meta.get('by_model', meta.get('new', 0))} by model ({meta.get('last_model') or 'none'}, "
+          f"{meta.get('batches', '?')} batch calls), {meta.get('by_template', 0)} by template, "
+          f"{len(meta.get('dropped') or [])} dropped")
+    print(f"gate iterations: {len(gates)}; final: {last.get('verdict', '-')}, functional pass rate "
+          f"{last.get('pass_rate', '-')} of {last.get('functional_n', '?')} (threshold {last.get('threshold', '-')}), "
+          f"safety {'ok' if last.get('safe_ok') else 'FAILED' if last else '-'}, checks {last.get('checks_n', '?')}")
+    for s in [s for s in last.get("scenarios", []) if not s["passed"]][:5]:
+        print(f"  FAIL {s['id']}: {'; '.join(s['why'][:3])}")
     print(f"\nrepo:   {root / 'repos' / product}\nchecks: {root / 'checks' / (product + '-checks')}")
     print(f"released: {released or '(nothing)'}")
     return 0

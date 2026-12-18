@@ -98,16 +98,19 @@ async def test_wrong_amount_fails_with_rule_ids_only(env):
 async def test_non_safety_threshold(env):
     run, _ = env
     miss = sc("s-miss", ["W1-visit"], [deliver("C1")], {"rule": "W3-cosmetic"})
-    r = await run(GOOD + [miss])                      # 4/5 = 0.8 meets the threshold; safety all pass
+    more = [dict(GOOD[0], id=f"s-visit-{i}") for i in (2, 3, 4)]
+    r = await run(GOOD + more + [miss])               # functional 4/5 = 0.8 meets the threshold; safety all pass
     assert r.outputs["verdict"] == "pass" and r.outputs["failed_rules"] == ["W1-visit"]
     r = await run(GOOD[:1] + [miss])                  # 1/2 below threshold
     assert r.outputs["verdict"] == "fail"
 
 
-async def test_no_holdouts_is_unverified_but_smoke_must_pass(env):
+async def test_no_functional_checks_is_unverified_not_a_pass(env):
     run, tmp = env
     r = await run([])
-    assert r.outputs["verdict"] == "pass" and "unverified" in r.note
+    assert r.outputs["verdict"] == "fail" and "unverified" in r.note and r.outputs["functional_n"] == 0
+    r = await run([g for g in GOOD if g["safety"]])   # safety checks alone verify no behaviour
+    assert r.outputs["verdict"] == "fail" and r.outputs["safe_ok"] is True
 
 
 async def test_safety_smoke_runs_clean_on_unknown_items(env):

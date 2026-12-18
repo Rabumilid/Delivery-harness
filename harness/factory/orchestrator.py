@@ -272,6 +272,11 @@ class Orchestrator:
                         "pass_rate": float(res.outputs.get("pass_rate") or 0.0),
                         "iteration": row["iteration"]}
                 row["candidates"].append(cand)
+                if verdict != "pass" and not res.outputs.get("functional_n", 1):
+                    # nothing functional to rebuild against: iterating cannot help
+                    return await self._fallback(order, row, workdir,
+                                                "no functional holdout checks (examiner wrote none); "
+                                                "releasing the best version that passed every safety check")
                 if verdict != "pass":
                     row["iteration"] += 1
                     row["artifacts"]["gate_feedback"] = {"failed_rules": res.outputs.get("failed_rules", []),

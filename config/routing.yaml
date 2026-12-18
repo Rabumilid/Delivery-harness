@@ -68,12 +68,12 @@ stages:
     safe_fallback: heuristics_only
     reason: low stakes; heuristics win on safety; free models only
   examiner:
-    chain: [model:groq-examiner, provider:nvidia]
+    chain: [model:groq-examiner, provider:nvidia, model:or-glm-5.3-flash]
     exclude_builder_providers: true
     never_providers: [gemini]
     timeout_s: 120
-    max_tokens: 4000
-    reason: independent second opinion; model MAKER differs from the builder's (openai via Groq vs deepseek/google), enforced in code also under fallback
+    max_tokens: 3000
+    reason: independent second opinion; checks written in batches of 4 rules (short outputs fit free-tier limits); OpenRouter z-ai as last model; model MAKER differs from the builder's (openai via Groq vs deepseek/google), enforced in code also under fallback
   extraction:
     chain: [model:groq-fast]
     timeout_s: 8
@@ -111,4 +111,8 @@ changelog:
   - at: "2026-12-18"
     change: OpenRouter thinking OFF (reasoning enabled false) unless a stage asks for medium/high; total per-request deadline; per-attempt timeouts (mold_writer 140 of 280 s, builder 90 of 180 s, intake 40 of 90 s, discovery 60 of 120 s)
     reason: "rehearsal 2: deepseek-v4-flash ignored effort low, thought for 195 s, used all 16000 tokens and answered nothing; the 120 s stage timeout did not stop it (keep-alive bytes reset the per-read timeout), so no fallback model had time left"
-    measured_effect: "pending: rehearsal 3"
+    measured_effect: "rehearsal 3: deepseek-v4-flash/pro answered in 13-48 s with visible output; mold writer succeeded"
+  - at: "2026-12-18"
+    change: examiner writes checks in batches of 4 rules (max_tokens 3000); Groq HTTP 400 "Failed to generate JSON" counts as a transient failure (next model), not fatal; or-glm-5.3-flash (maker z-ai, not the builder's deepseek) added as the examiner's last model; template checks only after every model failed, logged as examiner.template_checks
+    reason: "rehearsal 8: groq gpt-oss-120b returned HTTP 400 Failed to generate JSON (one call for all rules, output cut at max_tokens) and nvidia answered 410 Gone, so no checks were written and the gate passed unverified"
+    measured_effect: "pending: rehearsal 9"

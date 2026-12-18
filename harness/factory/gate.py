@@ -205,14 +205,18 @@ async def run_gate(svc: Any, ctx: StageCtx) -> StageResult:
     smoke = await safety_smoke(pack_dir, tools, man, ctx.product_id, now)
     n = len(results)
     passed = sum(1 for r in results if r["passed"])
-    pass_rate = passed / n if n else 0.0
+    func = [r for r in results if not r["safety"]]
+    functional_n = len(func)
+    pass_rate = sum(1 for r in func if r["passed"]) / functional_n if functional_n else 0.0
     safe_ok = not smoke and all(r["passed"] for r in results if r["safety"])
     failed_rules = sorted({rid for r in results if not r["passed"] for rid in r["rules"]})
-    verdict = "pass" if safe_ok and (n == 0 or pass_rate >= threshold) else "fail"
+    # release policy: every safety/money check passes AND the functional pass rate meets the threshold;
+    # with no functional checks nothing is verified, so it is not a pass
+    verdict = "pass" if safe_ok and functional_n and pass_rate >= threshold else "fail"
     record = {"product": ctx.product_id, "version": version, "iteration": ctx.iteration,
               "verdict": verdict, "safe_ok": safe_ok, "pass_rate": round(pass_rate, 3), "threshold": threshold,
               "k_safety": k_safety, "scenarios": results, "smoke": smoke, "failed_rules": failed_rules,
-              "unverified": n == 0, "seconds": round(time.time() - t0, 2), "at": now.isoformat()}
+              "unverified": functional_n == 0, "functional_n": functional_n, "checks_n": n, "seconds": round(time.time() - t0, 2), "at": now.isoformat()}
     C.write_json(checks.path / "gate" / f"{version}-{ctx.iteration}.json", record)
     await C.commit(svc, checks, ctx, "gating", body=f"{version}: {verdict} {passed}/{n}, safe_ok={safe_ok}")
     sha = None
@@ -234,10 +238,11 @@ async def run_gate(svc: Any, ctx: StageCtx) -> StageResult:
             events.log("gate.tag_failed", version=version, error=str(e)[:300])
     note = (f"gate {verdict}: {passed}/{n} holdouts, safety {'ok' if safe_ok else 'FAILED'}"
             + (f", smoke: {'; '.join(smoke[:2])}" if smoke else "")
-            + (" (no holdouts: unverified)" if n == 0 else "")
+            + (" (no functional checks: unverified, not a pass)" if functional_n == 0 else "")
             + (f", failed rules {', '.join(failed_rules[:8])}" if failed_rules else ""))
     return StageResult("ok", {"verdict": verdict, "version": version, "pack_dir": str(pack_dir),
                               "safe_ok": safe_ok, "pass_rate": pass_rate, "failed_rules": failed_rules,
+                              "functional_n": functional_n, "checks_n": n,
                               "commit_sha": sha or ctx.artifacts.get("commit_sha", "")},
                        note=note, commit_sha=sha)
 

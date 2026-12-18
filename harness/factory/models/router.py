@@ -18,6 +18,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import os
 import random
 import re
 import time
@@ -435,6 +436,8 @@ class ModelRouter:
         return hashlib.sha256(json.dumps(basis, sort_keys=True, default=str).encode()).hexdigest()
 
     def _cache_get(self, key: str) -> dict | None:
+        if os.environ.get("FACTORY_MODEL_CACHE", "1") == "0":     # rehearsals: every call is real
+            return None
         row = db.query_one("SELECT response_json FROM model_cache WHERE key=?", (key,))
         return json.loads(row["response_json"]) if row else None
 
