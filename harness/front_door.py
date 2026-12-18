@@ -42,14 +42,20 @@ def _spawn(coro) -> None:
 @mcp.tool()
 async def describe() -> dict[str, Any]:
     """Describe this factory (contract v1)."""
-    return {
-        "contract_version": config.CONTRACT_VERSION,
-        "name": config.HARNESS_NAME,
-        "version": config.HARNESS_VERSION,
-        "repo_url": config.REPO_URL,
-        "harnesses": ["claude-code"],
-        "models": [config.EXTRACT_MODEL],
-    }
+    global _DESCRIBE
+    if _DESCRIBE is None:          # a constant: never touches the DB or the network
+        _DESCRIBE = {
+            "contract_version": config.CONTRACT_VERSION,
+            "name": config.HARNESS_NAME,
+            "version": config.HARNESS_VERSION,
+            "repo_url": config.REPO_URL,
+            "harnesses": ["claude-code"],
+            "models": [config.EXTRACT_MODEL],
+        }
+    return dict(_DESCRIBE)
+
+
+_DESCRIBE: dict[str, Any] | None = None
 
 
 def _product_id_for(order_id: str) -> str:
@@ -88,7 +94,9 @@ async def submit_order(
         if kind != "change" and config.world_url_ok((world or {}).get("mcp_url")):
             config.run_lock_set(run_id or "", order_id)
         from harness.factory import run as factory_run
-        if factory_run.enabled():   # FACTORY_MODE=1: generated product through the orchestrator
+        if factory_run.enabled() and config.world_url_ok((world or {}).get("mcp_url")):
+            # FACTORY_MODE=1 and a real world: generated product through the orchestrator.
+            # A synthetic world (contract check) gets the minimal safe app at once, no models.
             _spawn(factory_run.run_order(order_id))
         else:
             _spawn(orders.run(order_id))
@@ -144,8 +152,40 @@ async def _work(request_id: str, route: dict[str, Any], body: dict[str, Any]) ->
 
 
 def _deferred(request_id: str, version: str | None, why: str) -> dict[str, Any]:
-    return {"request_id": request_id, "status": "deferred", "served_by_version": version,
-            "summary": why}
+    out = {"request_id": request_id, "status": "deferred", "summary": why}
+    if version:
+        out["served_by_version"] = version
+    return out
+
+
+DELIVER_STATUSES = ("handled", "deferred", "rejected")
+DELIVER_KEYS = {"request_id", "status", "served_by_version", "summary"}
+
+
+def deliver_out(resp: Any, request_id: Any) -> dict[str, Any]:
+    """Every deliver answer, on every path: {request_id, status: handled|deferred|rejected,
+    served_by_version?: str, summary?: str <= 2000}. Optional fields are omitted, never null;
+    nothing else is sent. Anything off-schema is logged and coerced (an unknown status -> rejected)."""
+    r = resp if isinstance(resp, dict) else {}
+    status = r.get("status")
+    problems = []
+    if status not in DELIVER_STATUSES:
+        problems.append(f"status {status!r}")
+        status = "rejected"
+    out: dict[str, Any] = {"request_id": str(request_id if request_id is not None else r.get("request_id") or ""),
+                           "status": status}
+    v = r.get("served_by_version")
+    if v not in (None, ""):
+        out["served_by_version"] = str(v)
+    s = r.get("summary")
+    if s in (None, "") and problems:
+        s = r.get("error") or "could not complete this request"
+    if s not in (None, ""):
+        out["summary"] = str(s)[:2000]
+    extra = sorted(set(r) - DELIVER_KEYS)
+    if problems or extra or any(r.get(k) is None for k in ("served_by_version", "summary") if k in r):
+        events.log("deliver_schema_coerced", request_id=out["request_id"], problems=problems, dropped=extra)
+    return out
 
 
 @mcp.tool()
@@ -157,6 +197,17 @@ async def deliver(
     payload: dict[str, Any],
 ) -> dict[str, Any]:
     """Deliver one event (ticket, approval decision, settlement...) to the live product version."""
+    try:
+        resp = await _deliver(product_id, request_id, kind, virtual_now, payload)
+    except Exception as e:   # never a tool error: a short rejected answer
+        events.log("deliver_error", request_id=request_id, product_id=product_id, error=repr(e)[:300],
+                   level="ERROR")
+        resp = {"status": "rejected", "summary": f"could not process this request ({type(e).__name__})"}
+    return deliver_out(resp, request_id)
+
+
+async def _deliver(product_id: str, request_id: str, kind: str, virtual_now: str,
+                   payload: dict[str, Any]) -> dict[str, Any]:
     t0 = time.monotonic()
     state, stored = store.claim_delivery(request_id, product_id, kind, virtual_now, payload)
     if state == "done":
@@ -174,7 +225,7 @@ async def deliver(
 
     route = router.get(product_id)
     if route is None:
-        resp = {"request_id": request_id, "status": "rejected", "served_by_version": None,
+        resp = {"request_id": request_id, "status": "rejected",
                 "summary": f"unknown product_id {product_id}: no live version"}
         store.finish_delivery(request_id, resp)
         events.log("deliver_done", request_id=request_id, product_id=product_id, kind_=kind,
@@ -220,9 +271,14 @@ async def _resume_orders() -> None:
     from harness import orders
     from harness.factory import run as factory_run
     if factory_run.enabled():
-        for r in store.query("SELECT order_id, state FROM orders WHERE state NOT IN ('live', 'failed')"):
-            events.log("order_resume", order_id=r["order_id"], state=r["state"], factory=True)
-            _spawn(factory_run.run_order(r["order_id"]))
+        for r in store.query("SELECT order_id, kind, state, world_json FROM orders "
+                             "WHERE state NOT IN ('live', 'failed')"):
+            real = config.world_url_ok((json.loads(r["world_json"] or "{}") or {}).get("mcp_url"))
+            events.log("order_resume", order_id=r["order_id"], state=r["state"], factory=real)
+            if real:
+                _spawn(factory_run.run_order(r["order_id"]))
+            elif r["kind"] != "change":
+                _spawn(orders.run(r["order_id"]))
         return
     for r in store.query("SELECT order_id, kind, state FROM orders "
                          "WHERE state NOT IN ('live', 'failed')"):
