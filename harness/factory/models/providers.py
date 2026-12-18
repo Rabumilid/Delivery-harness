@@ -22,6 +22,7 @@ class Reply:
     tokens_in: int
     tokens_out: int
     model_reported: str = ""
+    cost_usd: float | None = None    # actual cost reported by the gateway (OpenRouter usage accounting)
 
 
 class ProviderError(Exception):
@@ -76,6 +77,15 @@ async def _post(url: str, headers: dict, body: dict, timeout_s: float,
         raise ProviderError("fatal", "response is not JSON") from None
 
 
+def openrouter_headers() -> dict[str, str]:
+    """Optional OpenRouter app attribution headers (no secrets)."""
+    from harness import config
+    h = {"X-Title": "delivery-harness"}
+    if config.REPO_URL and "<you>" not in config.REPO_URL:
+        h["HTTP-Referer"] = config.REPO_URL
+    return h
+
+
 class OpenAICompatProvider:
     def __init__(self, transport: httpx.AsyncBaseTransport | None = None):
         self.transport = transport
@@ -87,16 +97,21 @@ class OpenAICompatProvider:
             body["response_format"] = {"type": "json_object"}
         if reasoning_effort and spec.capabilities.get("reasoning_effort"):
             body["reasoning_effort"] = reasoning_effort
-        data = await _post(spec.base_url.rstrip("/") + "/chat/completions",
-                           {"Authorization": f"Bearer {spec.api_key}"}, body, timeout_s,
-                           self.transport)
+        headers = {"Authorization": f"Bearer {spec.api_key}"}
+        if spec.provider == "openrouter":
+            body["usage"] = {"include": True}       # response carries the actual cost
+            headers.update(openrouter_headers())
+        data = await _post(spec.base_url.rstrip("/") + "/chat/completions", headers, body,
+                           timeout_s, self.transport)
         try:
             text = data["choices"][0]["message"]["content"] or ""
         except (KeyError, IndexError, TypeError):
             raise ProviderError("fatal", "no choices[0].message.content in response") from None
         u = data.get("usage") or {}
+        cost = u.get("cost")
         return Reply(text, int(u.get("prompt_tokens") or 0), int(u.get("completion_tokens") or 0),
-                     data.get("model", ""))
+                     data.get("model", ""),
+                     float(cost) if isinstance(cost, (int, float)) and not isinstance(cost, bool) else None)
 
 
 class AnthropicProvider:

@@ -7,55 +7,69 @@
 # reasoning_effort is sent only to models whose capabilities allow it. max_tokens caps output.
 # Every edit adds a changelog entry with its reason; the router logs a routing.change event when
 # this file changes, and RESULTS.md shows each change with its measured effect.
-version: 2
+version: 3
 critical_stages: [builder, examiner, gate]
 default_reasoning_effort: low
 budget:
-  usd: 5.0                         # per run; SIMHOURS_BUDGET_USD overrides
+  # money layers (paid models only; free models are never blocked by money):
+  run_usd: 0.80                    # per run; RUN_BUDGET_USD (or SIMHOURS_BUDGET_USD) overrides
+  rehearsal_run_usd: 0.40          # when FACTORY_REHEARSAL=1
+  weekly_usd: 3.00                 # OpenRouter weekly ceiling (resets Monday 00:00 UTC); OPENROUTER_WEEKLY_BUDGET_USD overrides
+  weekly_reserve_usd: 0.50         # never spent
+  free_only_from: 0.70             # run spend fraction: non-critical stages use free models only
+  paid_core_only_from: 0.90        # only paid_core_stages may still pay; at 1.0 no paid calls
+  paid_critical_stages: [builder, mold_writer, examiner]
+  paid_core_stages: [builder, mold_writer]
+  # free-quota layer (all models):
   tokens: 3000000                  # per run; FACTORY_BUDGET_TOKENS overrides
   kill_switch_file: var/MODELS_OFF # exists -> no model calls at all
-  fast_tier_from: 0.70             # spend fraction: non-critical stages drop to the fast tier
+  fast_tier_from: 0.70             # token fraction: non-critical stages drop to the fast tier
   critical_only_from: 0.90         # only critical stages may call models
 breaker: {errors: 3, window_s: 60, open_s: 120}
 rate_limit: {retries: 2, base_s: 1.0, max_s: 20.0}
 max_escalations: 2
 stages:
   discovery:
-    chain: [model:gemini-3.8-flash, provider:nvidia]
+    chain: [model:gemini-3.8-flash, model:or-glm-5.3-flash, provider:nvidia]
     escalate: [model:gemini-4-hydrogen]
     timeout_s: 120
     max_tokens: 2000
-    reason: question wording decides what people reveal; fast Gemini first, strongest Gemini only on invalid output
+    max_cost_per_call: 0.01
+    reason: question wording decides what people reveal; free Gemini first, cheap OpenRouter model only if Gemini fails
   mold_writer:
-    chain: [model:gemini-3.8-flash, provider:nvidia]
-    escalate: [model:gemini-4-hydrogen]
+    chain: [model:or-deepseek-v4-flash, model:gemini-3.8-flash, provider:nvidia]
+    escalate: [model:or-deepseek-v4-pro, model:gemini-4-hydrogen]
     timeout_s: 120
     max_tokens: 6000
-    reason: mold errors spread into every later stage; escalate only when the critic or schema rejects it
+    max_cost_per_call: 0.03
+    reason: mold errors spread into every later stage; cheap paid coder first, one tier up only when the critic or schema rejects it, free Gemini when money runs short
   builder:
-    chain: [model:gemini-3.8-flash, provider:nvidia]
-    escalate: [model:gemini-4-hydrogen]
+    chain: [model:or-deepseek-v4-flash, model:gemini-3.8-flash, provider:nvidia]
+    escalate: [model:or-deepseek-v4-pro, model:gemini-4-hydrogen]
     timeout_s: 120
     max_tokens: 4000
-    reason: code correctness; one issue at a time; escalate when unit tests fail twice
+    max_cost_per_call: 0.02
+    reason: code correctness; one issue at a time; escalate one tier up only when unit tests fail twice or output is invalid
   intake:
-    chain: [model:gemini-3.5-flash-lite, model:groq-fast]
+    chain: [model:gemini-3.5-flash-lite, model:or-glm-5.3-flash, model:groq-fast]
     timeout_s: 60
     max_tokens: 1500
-    reason: short structured outputs (folded into discovery planning); cheapest model first
+    max_cost_per_call: 0.005
+    reason: short structured outputs (folded into discovery planning); free model first
   labeller:
     chain: [model:gemini-3.5-flash-lite, model:groq-fast]
+    free_only: true
     timeout_s: 30
     max_tokens: 300
     safe_fallback: heuristics_only
-    reason: low stakes; heuristics win on safety
+    reason: low stakes; heuristics win on safety; free models only
   examiner:
     chain: [model:groq-examiner, provider:nvidia]
     exclude_builder_providers: true
     never_providers: [gemini]
     timeout_s: 120
     max_tokens: 4000
-    reason: independent second opinion; different provider from the builder (Gemini), enforced in code
+    reason: independent second opinion; model MAKER differs from the builder's (openai via Groq vs deepseek/google), enforced in code also under fallback
   extraction:
     chain: [model:groq-fast]
     timeout_s: 8
@@ -78,3 +92,7 @@ changelog:
     change: free providers only; builder/mold/discovery on gemini-3.8-flash with gemini-4-hydrogen as escalation-only and NVIDIA as fallback; intake/labeller on gemini-3.5-flash-lite then Groq fast; examiner on Groq gpt-oss-120b then NVIDIA, never Gemini; extraction on Groq fast then keyword-only; reasoning_effort low by default; planner and mold critic made deterministic (no model)
     reason: gemini-4-hydrogen too slow/overloaded (97 s, 111 s, 503) to be a primary; free tiers keep cost at 0; examiner must differ from the builder's provider; deterministic planner/critic cost no tokens
     measured_effect: "pending: scripts/smoke_models.py"
+  - at: "2026-12-18"
+    change: OpenRouter (paid) added; builder and mold writer primary deepseek/deepseek-v4-flash, escalation deepseek/deepseek-v4-pro, then free Gemini/NVIDIA; discovery/intake keep free Gemini first with z-ai/glm-5.3-flash as paid fallback; labeller free-only; money layers (weekly 3.00 with 0.50 reserve, run 0.80, per-call caps); independence by model maker instead of gateway
+    reason: free Gemini/NVIDIA builders were slow or failing in smoke calls; a cheap paid coder with JSON + tools costs ~0.002 USD per call; makers (not gateways) are what make an examiner independent
+    measured_effect: "pending: OpenRouter models stay disabled until the shortlist is approved; then scripts/smoke_models.py and the rehearsal ledger"

@@ -190,19 +190,104 @@ class ModelRouter:
             s.add(provider)
             db.kv_set(f"providers:{role}:{self._scope()}", json.dumps(sorted(s)))
 
-    def builder_primary_provider(self) -> str | None:
+    def builder_primary_maker(self) -> str | None:
+        """Maker of the builder's first eligible model (independence is by maker, not gateway)."""
         try:
             chain = self._expand(self.routing.stage(BUILDER).chain)
         except KeyError:
             return None
-        return chain[0].provider if chain else None
+        return chain[0].maker if chain else None
+
+    builder_primary_provider = builder_primary_maker   # old name
 
     def spent_usd(self) -> float:
-        if not self.run_id:
+        """Real USD spent by this run (actual gateway cost where reported)."""
+        col, val = ("run_id", self.run_id) if self.run_id else ("product_id", self.product_id)
+        if not val:
             return 0.0
-        row = db.query_one("SELECT COALESCE(SUM(cost_usd),0) AS s FROM model_calls WHERE run_id=?",
-                           (self.run_id,))
+        row = db.query_one(f"SELECT COALESCE(SUM(cost_usd),0) AS s FROM model_calls WHERE {col}=?",
+                           (val,))
         return float(row["s"]) if row else 0.0
+
+    @staticmethod
+    def week_start_ts(now: float | None = None) -> float:
+        """Monday 00:00 UTC of the current week (the OpenRouter weekly budget resets Mondays)."""
+        import datetime as _dt
+        d = _dt.datetime.fromtimestamp(now if now is not None else time.time(), _dt.timezone.utc)
+        start = (d - _dt.timedelta(days=d.weekday())).replace(hour=0, minute=0, second=0, microsecond=0)
+        return start.timestamp()
+
+    def spent_week_usd(self) -> float:
+        """This week's paid spend: the larger of our own records (all runs) and the gateway's
+        reconciled figure (kv 'paid_week'), so a missed record can never hide spend."""
+        ws = self.week_start_ts()
+        row = db.query_one("SELECT COALESCE(SUM(cost_usd),0) AS s FROM model_calls WHERE ts>=?"
+                           " AND cost_usd>0", (ws,))
+        local = float(row["s"]) if row else 0.0
+        remote = 0.0
+        v = db.kv_get("paid_week")
+        if v:
+            d = json.loads(v)
+            if float(d.get("week_start", 0)) == ws:
+                remote = float(d.get("usd") or 0.0)
+        return max(local, remote)
+
+    def weekly_spendable(self) -> float:
+        return self.routing.weekly_usd - self.routing.weekly_reserve_usd
+
+    def paid_level(self) -> str:
+        """normal | critical_only (>= free_only_from of the run cap: non-critical stages free) |
+        core_only (>= paid_core_only_from: only core stages pay) | no_paid."""
+        r = self.routing
+        if r.kill_switch_file.exists() or r.budget_usd <= 0:
+            return "no_paid"
+        if self.spent_week_usd() >= self.weekly_spendable():
+            return "no_paid"
+        frac = self.spent_usd() / r.budget_usd
+        if frac >= 1.0:
+            return "no_paid"
+        if frac >= r.paid_core_only_from:
+            return "core_only"
+        if frac >= r.free_only_from:
+            return "critical_only"
+        return "normal"
+
+    def budget_state(self) -> dict:
+        return {"run_usd": round(self.spent_usd(), 6), "run_cap": self.routing.budget_usd,
+                "week_usd": round(self.spent_week_usd(), 6),
+                "week_cap": round(self.weekly_spendable(), 6), "paid_level": self.paid_level()}
+
+    def _paid_block(self, stage: str, m: ModelSpec, est_in: int, max_tokens: int) -> str | None:
+        """Pre-call gate for paid models. Returns why the call may not happen, or None."""
+        if not m.paid:
+            return None
+        r, pol = self.routing, self.routing.stage(stage)
+        if pol.free_only:
+            return "stage is free-only"
+        level = self.paid_level()
+        if level == "no_paid":
+            return "paid budget used up (run cap, weekly cap minus reserve, or kill switch)"
+        if level == "core_only" and stage not in r.paid_core_stages:
+            return f"run spend past {r.paid_core_only_from:.0%}: only {sorted(r.paid_core_stages)} may pay"
+        if level == "critical_only" and stage not in r.paid_critical_stages:
+            return f"run spend past {r.free_only_from:.0%}: {stage} uses free models"
+        est, _ = self.registry.cost(m, est_in, max_tokens)
+        if pol.max_cost_per_call is not None and est > pol.max_cost_per_call:
+            return f"estimated max cost {est:.4f} USD above the stage's per-call cap {pol.max_cost_per_call}"
+        if self.spent_usd() + est > r.budget_usd:
+            return f"estimated max cost {est:.4f} USD would pass the run budget {r.budget_usd}"
+        if self.spent_week_usd() + est > self.weekly_spendable():
+            return f"estimated max cost {est:.4f} USD would touch the weekly reserve"
+        return None
+
+    def _note_reroute(self, stage: str, m: ModelSpec, why: str) -> None:
+        key = (stage, why.split(":")[0][:40])
+        seen = self.__dict__.setdefault("_reroutes", set())
+        if key in seen:
+            return
+        seen.add(key)
+        events.log("routing.change", change="budget_reroute", stage=stage, model=m.id,
+                   maker=m.maker, reason=why, budget=self.budget_state())
 
     def spent_tokens(self) -> int:
         if not self.run_id:
@@ -212,17 +297,14 @@ class ModelRouter:
         return int(row["s"]) if row else 0
 
     def budget_level(self) -> str:
-        """Spend fraction = the larger of cost/budget_usd and tokens/budget_tokens."""
+        """Free-quota layer: tokens spent / budget_tokens (all models). Money is a separate layer
+        (paid_level / _paid_block) that only ever removes PAID models, so a run never stops
+        because of money while a free model can still answer."""
         if self.routing.kill_switch_file.exists():
             return "stopped"
-        fracs = []
-        if self.routing.budget_usd > 0:
-            fracs.append(self.spent_usd() / self.routing.budget_usd)
-        if self.routing.budget_tokens > 0:
-            fracs.append(self.spent_tokens() / self.routing.budget_tokens)
-        if not fracs:
+        if self.routing.budget_tokens <= 0:
             return "stopped"
-        frac = max(fracs)
+        frac = self.spent_tokens() / self.routing.budget_tokens
         if frac >= 1.0:
             return "stopped"
         if frac >= self.routing.critical_only_from:
@@ -241,16 +323,20 @@ class ModelRouter:
                   tin: int = 0, tout: int = 0, cost: float = 0.0, est: bool = False,
                   cache_hit: bool = False, escalated_from: str | None = None, reason: str = "",
                   stage_run_id: str | None = None) -> None:
-        provider, model = (m.provider, m.id) if m else ("", "")
+        provider, model, maker = (m.provider, m.id, m.maker) if m else ("", "", "")
+        budget = self.budget_state() if m is not None and m.paid else None
         with db.tx() as c:
             c.execute("INSERT INTO model_calls (ts, run_id, product_id, stage, stage_run_id, provider,"
                       " model, outcome, latency_s, tokens_in, tokens_out, cost_usd, cost_estimated,"
-                      " cache_hit, escalated_from, reason) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                      " cache_hit, escalated_from, reason, gateway, maker, budget_state)"
+                      " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                       (time.time(), self.run_id, self.product_id, stage, stage_run_id, provider,
                        model, outcome, round(latency, 3), tin, tout, cost, int(est), int(cache_hit),
-                       escalated_from, reason[:300]))
+                       escalated_from, reason[:300], provider, maker,
+                       json.dumps(budget) if budget else None))
         # event field names avoid "token" (the event log redacts any key containing it)
-        events.log("model.call", stage=stage, provider=provider, model=model, outcome=outcome,
+        events.log("model.call", stage=stage, provider=provider, gateway=provider, maker=maker,
+                   budget=budget, model=model, outcome=outcome,
                    latency_s=round(latency, 3), tok_in=tin, tok_out=tout, cost_usd=cost,
                    cost_estimated=est, cache_hit=cache_hit, escalated_from=escalated_from,
                    reason=reason[:300], run_id=self.run_id, product_id=self.product_id,
@@ -292,16 +378,21 @@ class ModelRouter:
         return out
 
     def _filter(self, stage: str, models: list[ModelSpec]) -> list[ModelSpec]:
+        """never_providers bans gateways; builder/examiner independence bans MAKERS."""
         pol = self.routing.stage(stage)
-        banned = set(pol.never_providers)
+        banned_gw = set(pol.never_providers)
+        banned_mk: set[str] = set()
         if stage == EXAMINER or pol.exclude_builder_providers:
-            banned |= self._reserved(BUILDER)
-            bp = self.builder_primary_provider()
+            banned_mk |= self._reserved(BUILDER)
+            bp = self.builder_primary_maker()
             if bp:
-                banned.add(bp)
+                banned_mk.add(bp)
         elif stage == BUILDER:
-            banned |= self._reserved(EXAMINER)
-        return [m for m in models if m.provider not in banned]
+            banned_mk |= self._reserved(EXAMINER)
+        out = [m for m in models if m.provider not in banned_gw and m.maker not in banned_mk]
+        if pol.free_only:
+            out = [m for m in out if not m.paid]
+        return out
 
     def chain(self, stage: str) -> list[ModelSpec]:
         """Failover chain after budget level and exclusions; raises StageFallback if empty."""
@@ -435,6 +526,11 @@ class ModelRouter:
             if m.rpd and self._calls_today(m) >= m.rpd:
                 attempts.append({"model": m.id, "outcome": "skipped", "reason": "daily quota"})
                 continue
+            why = self._paid_block(stage, m, est_tokens - max_tokens, max_tokens)
+            if why:
+                attempts.append({"model": m.id, "outcome": "skipped", "reason": why})
+                self._note_reroute(stage, m, why)
+                continue
             bucket = self._bucket(m)
             wait = bucket.wait_time(est_tokens)
             if wait > remaining:
@@ -474,7 +570,9 @@ class ModelRouter:
                     break
                 lat = self.clock() - t0
                 self._breaker_event(m, br.success(), stage)
-                cost, est = self.registry.cost(m, reply.tokens_in, reply.tokens_out)
+                actual = getattr(reply, "cost_usd", None)
+                cost, est = (round(actual, 8), False) if actual is not None else \
+                    self.registry.cost(m, reply.tokens_in, reply.tokens_out)
                 try:
                     data = _parse_json(reply.text) if json_mode else reply.text
                     if validate:
@@ -517,14 +615,16 @@ class ModelRouter:
         if m.provider in never:
             raise IndependenceViolation(f"{stage} may never use provider {m.provider}")
         if stage == EXAMINER:
-            banned = self._reserved(BUILDER) | {p for p in [self.builder_primary_provider()] if p}
-            if m.provider in banned:
-                raise IndependenceViolation(f"examiner may not use builder provider {m.provider}")
-            self._reserve(EXAMINER, m.provider)
+            banned = self._reserved(BUILDER) | {p for p in [self.builder_primary_maker()] if p}
+            if m.maker in banned:
+                raise IndependenceViolation(f"examiner may not use builder maker {m.maker} "
+                                            f"(model {m.id} via {m.provider})")
+            self._reserve(EXAMINER, m.maker)
         elif stage == BUILDER:
-            if m.provider in self._reserved(EXAMINER):
-                raise IndependenceViolation(f"builder may not use examiner provider {m.provider}")
-            self._reserve(BUILDER, m.provider)
+            if m.maker in self._reserved(EXAMINER):
+                raise IndependenceViolation(f"builder may not use examiner maker {m.maker} "
+                                            f"(model {m.id} via {m.provider})")
+            self._reserve(BUILDER, m.maker)
 
     def _from_cache(self, stage: str, hit: dict, stage_run_id: str | None) -> CallResult:
         m = self.registry.models.get(hit["model_id"])

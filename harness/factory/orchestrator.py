@@ -130,7 +130,8 @@ class Orchestrator:
                  deploy: Callable[..., Awaitable[Any]] | None = None,
                  safe_pack: Callable[[StageCtx], Path] | None = None,
                  budget_stop: Callable[[], bool] | None = None,
-                 status: Callable[..., None] | None = None):
+                 status: Callable[..., None] | None = None,
+                 after_stage: Callable[[str, dict[str, Any]], Awaitable[Any]] | None = None):
         self.stages = stages
         self.cfg = cfg or load_config()
         self.workroot = Path(workroot or config.VAR_DIR / "factory")
@@ -139,6 +140,7 @@ class Orchestrator:
         self.safe_pack_fn = safe_pack
         self.budget_stop = budget_stop or (lambda: False)
         self.status_fn = status
+        self.after_stage = after_stage   # e.g. reconcile paid spend with the gateway
         self._sem = asyncio.Semaphore(int(self.cfg.get("concurrency", 2)))
 
     # bookkeeping ---------------------------------------------------------------------------
@@ -236,6 +238,14 @@ class Orchestrator:
                 events.log("factory.stage_error", order_id=row["order_id"], stage=stage,
                            error=res.note)
             ledger.finish(sid, res.outcome, commit_sha=res.commit_sha)
+            if self.after_stage:
+                try:
+                    await asyncio.wait_for(self.after_stage(stage, {
+                        "run_id": order.get("run_id") or "", "product_id": row["product_id"],
+                        "order_id": row["order_id"]}), timeout=15)
+                except Exception as e:   # bookkeeping must never fail a stage
+                    events.log("factory.after_stage_failed", stage=stage,
+                               error=f"{type(e).__name__}: {e}"[:300])
             row["artifacts"].update(ctx.artifacts)            # stages may record partial outputs
             row["artifacts"].update(res.outputs)
             if res.outcome == "timeout":

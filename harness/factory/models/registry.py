@@ -10,7 +10,7 @@ import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterable
 
 import yaml
 
@@ -29,10 +29,22 @@ def setting(name: str) -> str:
     return (val or "").strip()
 
 
+MAKER_ALIASES = {"meta": "meta-llama", "gemini": "google", "mistral": "mistralai"}
+
+
+def maker_of(model: str, provider: str, explicit: str = "") -> str:
+    """Model maker (vendor), the independence unit for builder vs examiner: explicit config, else
+    the vendor prefix of the model id ("deepseek/deepseek-v4-flash" -> "deepseek"), else the
+    provider. Gateways (OpenRouter, Groq, NVIDIA) are NOT makers."""
+    m = explicit or (model.split("/", 1)[0] if "/" in model else provider)
+    m = m.lower().strip()
+    return MAKER_ALIASES.get(m, m)
+
+
 @dataclass
 class ModelSpec:
     id: str                      # registry id (stable name used in routing.yaml)
-    provider: str                # independence unit for the examiner rule
+    provider: str                # gateway / API provider (where the request goes)
     api: str                     # openai | anthropic | scripted
     model: str                   # model id sent to the API
     tiers: list[str]
@@ -44,6 +56,16 @@ class ModelSpec:
     rpm: int = 30
     tpm: int | None = None       # tokens per minute (free-tier quota), None = unlimited
     rpd: int | None = None       # requests per day, None = unlimited
+    maker: str = ""              # model vendor; derived when empty (see maker_of)
+
+    def __post_init__(self) -> None:
+        self.maker = maker_of(self.model, self.provider, self.maker)
+
+    @property
+    def paid(self) -> bool:
+        """Unknown price counts as paid (the safe assumption for budget gates)."""
+        return self.price_in is None or self.price_out is None or \
+            self.price_in > 0 or self.price_out > 0
 
     @property
     def base_url(self) -> str:
@@ -108,21 +130,30 @@ def gateway_models() -> list[ModelSpec]:
     return out
 
 
-def load_registry(path: Path | None = None, *, include_gateway: bool = True) -> Registry:
+def load_registry(path: Path | None = None, *, include_gateway: bool = True,
+                  include: Iterable[str] = ()) -> Registry:
+    """include: ids of disabled models to load anyway (smoke tests of a shortlist)."""
+    include = set(include)
     data = yaml.safe_load((path or CONFIG_DIR / "models.yaml").read_text()) or {}
     est = (data.get("defaults") or {}).get("estimate_price_per_mtok") or {}
+    fetched = ((data.get("openrouter_prices") or {}).get("models") or {})
     models: dict[str, ModelSpec] = {}
     disabled: dict[str, str] = {}
     for mid, e in (data.get("models") or {}).items():
-        if e.get("enabled", True) is False:
+        if e.get("enabled", True) is False and mid not in include:
             disabled[mid] = str(e.get("disabled_reason") or "disabled")
             continue
-        price = e.get("price_per_mtok") or {}
+        price = dict(e.get("price_per_mtok") or {})
         model = setting(e["model_env"]) if e.get("model_env") else ""
+        model = model or e.get("model", mid)
+        if model in fetched:   # generated OpenRouter prices fill unknown ones
+            for k in ("input", "output"):
+                if price.get(k) is None:
+                    price[k] = fetched[model].get(k)
         tiers = [t for t in e.get("tiers", []) if t in TIERS]
         models[mid] = ModelSpec(
             id=mid, provider=e["provider"], api=e.get("api", "openai"),
-            model=model or e.get("model", mid), tiers=tiers,
+            model=model, tiers=tiers, maker=str(e.get("maker") or ""),
             base_url_env=e.get("base_url_env", ""), key_env=e.get("key_env", ""),
             capabilities=e.get("capabilities") or {}, price_in=price.get("input"),
             price_out=price.get("output"), rpm=int(e.get("rpm", 30)),
@@ -147,6 +178,8 @@ class StagePolicy:
     escalate: list[str] = field(default_factory=list)   # tried first on invalid output
     never_providers: list[str] = field(default_factory=list)
     max_tokens: int = 4096
+    max_cost_per_call: float | None = None   # USD; a paid call estimated above this is skipped
+    free_only: bool = False                  # never a paid model for this stage
 
 
 @dataclass
@@ -167,6 +200,14 @@ class RoutingPolicy:
     max_escalations: int
     content_hash: str
     last_change_reason: str
+    # paid-model layers (USD). run cap thresholds: free_only_from -> non-critical stages free only;
+    # paid_core_only_from -> only paid_core_stages may pay; 1.0 -> no paid calls.
+    weekly_usd: float = 3.0
+    weekly_reserve_usd: float = 0.5
+    free_only_from: float = 0.70
+    paid_core_only_from: float = 0.90
+    paid_critical_stages: set[str] = field(default_factory=lambda: {"builder", "mold_writer", "examiner"})
+    paid_core_stages: set[str] = field(default_factory=lambda: {"builder", "mold_writer"})
 
     def stage(self, name: str) -> StagePolicy:
         if name not in self.stages:
@@ -181,7 +222,9 @@ def load_routing(path: Path | None = None) -> RoutingPolicy:
     b = data.get("budget") or {}
     br = data.get("breaker") or {}
     rl = data.get("rate_limit") or {}
-    budget = float(setting("SIMHOURS_BUDGET_USD") or b.get("usd", 5.0))
+    rehearsal = setting("FACTORY_REHEARSAL") == "1"
+    run_default = b.get("rehearsal_run_usd", 0.40) if rehearsal else b.get("run_usd", b.get("usd", 0.80))
+    budget = float(setting("RUN_BUDGET_USD") or setting("SIMHOURS_BUDGET_USD") or run_default)
     ks = Path(b.get("kill_switch_file", "var/MODELS_OFF"))
     if not ks.is_absolute():
         ks = config.ROOT / ks
@@ -195,7 +238,10 @@ def load_routing(path: Path | None = None) -> RoutingPolicy:
                                    reasoning_effort=s.get("reasoning_effort", default_effort),
                                    escalate=list(s.get("escalate") or []),
                                    never_providers=list(s.get("never_providers") or []),
-                                   max_tokens=int(s.get("max_tokens", 4096)))
+                                   max_tokens=int(s.get("max_tokens", 4096)),
+                                   max_cost_per_call=(float(s["max_cost_per_call"])
+                                                      if s.get("max_cost_per_call") is not None else None),
+                                   free_only=bool(s.get("free_only")))
     changelog = data.get("changelog") or []
     return RoutingPolicy(
         stages=stages, critical_stages=set(data.get("critical_stages") or []), budget_usd=budget,
@@ -207,4 +253,10 @@ def load_routing(path: Path | None = None) -> RoutingPolicy:
         rl_base_s=float(rl.get("base_s", 1.0)), rl_max_s=float(rl.get("max_s", 20.0)),
         max_escalations=int(data.get("max_escalations", 2)),
         content_hash=hashlib.sha256(raw.encode()).hexdigest()[:16],
-        last_change_reason=(changelog[-1].get("reason", "") if changelog else ""))
+        last_change_reason=(changelog[-1].get("reason", "") if changelog else ""),
+        weekly_usd=float(setting("OPENROUTER_WEEKLY_BUDGET_USD") or b.get("weekly_usd", 3.0)),
+        weekly_reserve_usd=float(b.get("weekly_reserve_usd", 0.5)),
+        free_only_from=float(b.get("free_only_from", 0.70)),
+        paid_core_only_from=float(b.get("paid_core_only_from", 0.90)),
+        paid_critical_stages=set(b.get("paid_critical_stages") or ["builder", "mold_writer", "examiner"]),
+        paid_core_stages=set(b.get("paid_core_stages") or ["builder", "mold_writer"]))

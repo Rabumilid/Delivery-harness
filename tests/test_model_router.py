@@ -31,6 +31,10 @@ changelog:
 """
 
 
+BUDGET_ENV = ("RUN_BUDGET_USD", "SIMHOURS_BUDGET_USD", "FACTORY_BUDGET_TOKENS",
+              "OPENROUTER_WEEKLY_BUDGET_USD", "FACTORY_REHEARSAL")
+
+
 class Clock:
     def __init__(self):
         self.t = 1000.0
@@ -78,6 +82,8 @@ def _registry():
 
 @pytest.fixture
 def env(tmp_path, monkeypatch):
+    for k in BUDGET_ENV:      # "" = unset (setting() would otherwise read .env)
+        monkeypatch.setenv(k, "")
     monkeypatch.setattr(config, "DB_PATH", tmp_path / "h.db")
     monkeypatch.setattr(config, "EVENTS_PATH", tmp_path / "events.jsonl")
     ks = tmp_path / "MODELS_OFF"
@@ -199,13 +205,16 @@ async def test_examiner_excluded_from_provider_builder_fell_back_to(env):
 
 
 async def test_budget_thresholds_change_routing(env):
+    """Token (free-quota) layer: 70% -> non-critical stages use the fast tier, 90% -> critical
+    stages only, 100% -> stop. The money layer is tested in test_openrouter_budget.py."""
     make, _, _, ks = env
     r, fake = make({"A": [OK], "B": [OK], "C": [OK], "F": [OK]}, run_id="run-b")
+    n = r.routing.budget_tokens
 
-    def spend(usd):
+    def spend(frac):
         with db.tx() as c:
-            c.execute("INSERT INTO model_calls (ts, run_id, stage, outcome, cost_usd) VALUES"
-                      " (0, 'run-b', 'x', 'ok', ?)", (usd,))
+            c.execute("INSERT INTO model_calls (ts, run_id, stage, outcome, tokens_in, cost_usd)"
+                      " VALUES (0, 'run-b', 'x', 'ok', ?, 0)", (int(frac * n),))
     assert (await r.call("intake", [{"role": "user", "content": "1"}])).model_id == "B"
     spend(0.75)
     assert r.budget_level() == "fast_noncritical"
@@ -294,7 +303,17 @@ def test_real_config_files_parse(monkeypatch):
     pol = load_routing()
     assert pol.stage("examiner").exclude_builder_providers
     assert pol.stage("examiner").never_providers == ["gemini"]
-    assert pol.stage("builder").escalate == ["model:gemini-4-hydrogen"]
+    assert pol.stage("builder").escalate[-1] == "model:gemini-4-hydrogen"
+    assert pol.stage("builder").escalate[0] == "model:or-deepseek-v4-pro"
+    assert pol.stage("labeller").free_only
+    for mid in ("or-deepseek-v4-flash", "or-deepseek-v4-pro", "or-glm-5.3-flash"):
+        assert mid in reg.disabled                               # until the shortlist is approved
+    shortlist = load_registry(include={"or-deepseek-v4-flash", "or-glm-5.3-flash"}).models
+    assert shortlist["or-deepseek-v4-flash"].maker == "deepseek"
+    assert shortlist["or-glm-5.3-flash"].maker == "z-ai"
+    assert reg.models["groq-examiner"].maker == "openai"
+    assert reg.models["gemini-3.8-flash"].maker == "google"
+    assert reg.models["groq-fast"].maker == "meta-llama"
     assert all(s.reasoning_effort == "low" for s in pol.stages.values())
     assert all(s.reason for s in pol.stages.values())
     assert pol.stage("extraction").timeout_s == 8

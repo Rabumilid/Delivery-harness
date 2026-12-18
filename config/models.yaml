@@ -66,6 +66,7 @@ models:
     key_env: GROQ_API_KEY
     model_env: GROQ_MODEL_EXAMINER
     model: openai/gpt-oss-120b
+    maker: openai                # explicit: independence is by maker
     tiers: [high]
     capabilities: {json_mode: true, tool_calling: true, reasoning_effort: true, context_window: null}
     price_per_mtok: {input: 0.0, output: 0.0}
@@ -79,6 +80,7 @@ models:
     key_env: GROQ_API_KEY
     model_env: GROQ_MODEL_FAST
     model: llama-3.1-8b-instant
+    maker: meta-llama            # id has no vendor prefix
     tiers: [fast]
     capabilities: {json_mode: true, tool_calling: true, reasoning_effort: false, context_window: null}
     price_per_mtok: {input: 0.0, output: 0.0}
@@ -96,4 +98,43 @@ models:
     capabilities: {json_mode: true, tool_calling: true, reasoning_effort: false, context_window: null}
     price_per_mtok: {input: 0.0, output: 0.0}
     rpm: 40
+  # OpenRouter (paid, weekly budget). maker = vendor prefix of the model id. Prices come from the
+  # generated section at the end of this file (refreshed every 6 h). Disabled until the shortlist
+  # is approved; while disabled the routing chains fall through to the free models.
+  or-deepseek-v4-flash:
+    enabled: false
+    disabled_reason: "awaiting approval of the OpenRouter shortlist (2026-12-18)"
+    provider: openrouter
+    api: openai
+    base_url_env: OPENROUTER_BASE_URL
+    key_env: OPENROUTER_API_KEY
+    model: deepseek/deepseek-v4-flash
+    tiers: []
+    capabilities: {json_mode: true, tool_calling: true, reasoning_effort: false, context_window: 1048576}
+    price_per_mtok: {input: null, output: null}
+    rpm: 60
+  or-deepseek-v4-pro:
+    enabled: false
+    disabled_reason: "awaiting approval of the OpenRouter shortlist (2026-12-18)"
+    provider: openrouter
+    api: openai
+    base_url_env: OPENROUTER_BASE_URL
+    key_env: OPENROUTER_API_KEY
+    model: deepseek/deepseek-v4-pro
+    tiers: []
+    capabilities: {json_mode: true, tool_calling: true, reasoning_effort: false, context_window: 1048576}
+    price_per_mtok: {input: null, output: null}
+    rpm: 30
+  or-glm-5.3-flash:
+    enabled: false
+    disabled_reason: "awaiting approval of the OpenRouter shortlist (2026-12-18)"
+    provider: openrouter
+    api: openai
+    base_url_env: OPENROUTER_BASE_URL
+    key_env: OPENROUTER_API_KEY
+    model: z-ai/glm-5.3-flash
+    tiers: []
+    capabilities: {json_mode: true, tool_calling: true, reasoning_effort: false, context_window: 1048576}
+    price_per_mtok: {input: null, output: null}
+    rpm: 60
 # Sim Hours sandbox gateway models (SIMHOURS_MODEL_* env) are added automatically at load time.

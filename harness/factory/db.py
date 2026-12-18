@@ -38,6 +38,16 @@ CREATE TABLE IF NOT EXISTS factory_orders (
 """
 
 _initialized: set[str] = set()
+# columns added after the first schema; applied once per DB file (ALTER TABLE ADD COLUMN)
+MIGRATIONS = [("model_calls", "gateway", "TEXT"), ("model_calls", "maker", "TEXT"),
+              ("model_calls", "budget_state", "TEXT")]
+
+
+def _migrate(conn: sqlite3.Connection) -> None:
+    for table, col, typ in MIGRATIONS:
+        cols = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
+        if col not in cols:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {typ}")
 
 
 def connect() -> sqlite3.Connection:
@@ -49,6 +59,7 @@ def connect() -> sqlite3.Connection:
     conn.execute("PRAGMA busy_timeout=30000")
     if str(path) not in _initialized:
         conn.executescript(SCHEMA)
+        _migrate(conn)
         _initialized.add(str(path))
     return conn
 
