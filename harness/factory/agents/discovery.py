@@ -289,7 +289,7 @@ async def _world_ask(order: dict[str, Any]):
 async def run_discovery(svc: Services, ctx: StageCtx) -> StageResult:
     from harness.factory.profile.profiler import build_live
     from harness.factory.models.router import StageFallback
-    if not ctx.artifacts.get("profile_path"):
+    if not ctx.artifacts.get("profile_path") and not C.product_profile_path(ctx).exists():
         out = ctx.workdir / "profile"
         prof = await build_live(ctx.order_id, ctx.order.get("world") or {}, out_dir=out,
                                 wall_s=min(90.0, max(5.0, ctx.left() * 0.2)))

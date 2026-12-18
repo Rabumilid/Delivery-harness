@@ -1,0 +1,123 @@
+"""Offline rehearsal of the whole factory with REAL models: no Sim Hours run, no world calls, no pushes.
+
+    .venv/bin/python scripts/rehearse.py [--profile DIR] [--answers FILE] [--budget USD] [--minutes N]
+
+- world: a saved world profile (default notes/profiles/halden-order-1/world_profile.json);
+- people: simulated from a saved conversation (default conversations/halden-order-1.jsonl): each
+  question gets that persona's saved answer with the most words in common, else "not my area";
+- models: the real router (config/routing.yaml), run budget FACTORY_REHEARSAL (0.40 USD) or --budget;
+- repos: local git only under var/rehearsal/ (product repo and checks store kept apart);
+- runs the real orchestrator (discover -> mold -> plan -> examine -> build <-> gate); deploying is a
+  stub that records what would be released. Prints time, outcome, tokens and cost per stage.
+Never prints keys."""
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import os
+import re
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+
+def persona_answers(path: Path):
+    by: dict[str, list[str]] = {}
+    for line in path.read_text().splitlines():
+        try:
+            r = json.loads(line)
+        except ValueError:
+            continue
+        pid, ans = r.get("persona_id") or r.get("persona"), r.get("answer") or r.get("a")
+        if pid and ans:
+            by.setdefault(str(pid), []).append(str(ans))
+
+    def words(s: str) -> set[str]:
+        return {w for w in re.findall(r"[a-z0-9]+", s.lower()) if len(w) > 3}
+
+    async def ask(pid: str, q: str) -> str:
+        await asyncio.sleep(0)
+        best, score = None, 0
+        for a in by.get(pid, []):
+            s = len(words(q) & words(a))
+            if s > score:
+                best, score = a, s
+        return best or "That's not really my area; I don't know."
+    return ask
+
+
+async def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--profile", default=str(ROOT / "notes/profiles/halden-order-1/world_profile.json"))
+    ap.add_argument("--answers", default=str(ROOT / "conversations/halden-order-1.jsonl"))
+    ap.add_argument("--budget", default="")
+    ap.add_argument("--minutes", type=float, default=40.0)
+    ap.add_argument("--request", default="")
+    args = ap.parse_args()
+    os.environ["FACTORY_REHEARSAL"] = "1"
+    if args.budget:
+        os.environ["RUN_BUDGET_USD"] = args.budget
+
+    from harness import config
+    from harness.factory import agents, db, gate, run
+    from harness.factory.agents.common import Services
+    from harness.factory.gitprovider import Identity, PlainGitProvider
+    from harness.factory.orchestrator import Orchestrator, StageResult
+    from harness.factory.profile.models import WorldProfile
+
+    stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime())
+    product, order_id, run_id = f"rehearsal-{stamp}", f"reh-{stamp}", f"rehearsal-{stamp}"
+    root = config.VAR_DIR / "rehearsal"
+    prof = WorldProfile.model_validate(json.loads(Path(args.profile).read_text()))
+    pdir = root / "factory" / product
+    pdir.mkdir(parents=True, exist_ok=True)
+    (pdir / "world_profile.json").write_text(Path(args.profile).read_text())
+
+    agents.configure(Services(router=run.model_router, ask=persona_answers(Path(args.answers)),
+                              git=PlainGitProvider(None, Identity("rehearsal-bot", "rehearsal@localhost")),
+                              repos_root=root / "repos", checks_root=root / "checks", push=False))
+    released: dict = {}
+
+    async def deploy_stub(ctx):
+        pick = ctx.artifacts.get("release_pack") or {}
+        released.update(pick)
+        return StageResult("ok", {"version": pick.get("version")}, note=f"(stub) would release {pick}")
+
+    async def fallback_stub(order, pack_dir, version, notes=""):
+        released.update({"fallback": True, "pack_dir": str(pack_dir), "version": version, "notes": notes})
+
+    stages = {**agents.stages(), "gating": gate.gating, "deploying": deploy_stub}
+    orch = Orchestrator(stages, workroot=root / "factory", safe_pack=run.safe_pack_from_profile,
+                        deploy=fallback_stub)
+    order = {"order_id": order_id, "product_id": product, "run_id": run_id, "kind": "new_product",
+             "client_name": prof.view.title, "request_text": args.request or prof.view.brief[:3000],
+             "world": {"expires_at": time.strftime("%Y-%m-%dT%H:%M:%SZ",
+                                                   time.gmtime(time.time() + args.minutes * 60))}}
+    t0 = time.time()
+    row = await orch.run_order(order)
+    took = time.time() - t0
+
+    print(f"\nproduct {product}  state {row.get('state')}  release {row.get('release_version')}  "
+          f"{took:.0f} s  note: {row.get('note')}")
+    print("\n| stage | outcome | s | calls | tokens in/out | cost USD | model |")
+    print("|---|---|---|---|---|---|---|")
+    for r in db.query("SELECT stage, outcome, seconds, model_calls, tokens_in, tokens_out, cost_usd,"
+                      " cost_estimated, model FROM stage_runs WHERE run_id=? ORDER BY started", (run_id,)):
+        print(f"| {r['stage']} | {r['outcome']} | {r['seconds'] or 0:.0f} | {r['model_calls']} | "
+              f"{r['tokens_in']}/{r['tokens_out']} | {r['cost_usd'] or 0:.4f}{' est' if r['cost_estimated'] else ''}"
+              f" | {r['model'] or '-'} |")
+    print("\nmodel calls by outcome:")
+    for r in db.query("SELECT stage, model, outcome, COUNT(*) n, ROUND(SUM(latency_s),1) s FROM model_calls"
+                      " WHERE run_id=? GROUP BY stage, model, outcome ORDER BY stage", (run_id,)):
+        print(f"  {r['stage']:<12} {r['model']:<24} {r['outcome']:<12} x{r['n']}  {r['s']} s")
+    print(f"\nrepo:   {root / 'repos' / product}\nchecks: {root / 'checks' / (product + '-checks')}")
+    print(f"released: {released or '(nothing)'}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(asyncio.run(main()))
