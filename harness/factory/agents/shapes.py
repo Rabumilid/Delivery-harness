@@ -170,7 +170,8 @@ def schema_issues(err: Any, limit: int = 12) -> list[str]:
     return out or [f"schema: {str(err)[:300]}"]
 
 
-OPERATORS = ("days_between", "len", "lit", "any", "all", "not")
+OPERATORS = ("days_between", "hours_between", "weekday", "local_time", "local_date", "cutoff", "len", "lit",
+             "any", "all", "not")
 
 
 def _operator_calls(v: Any) -> Any:

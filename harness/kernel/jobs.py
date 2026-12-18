@@ -57,6 +57,33 @@ class JobView:
     def money(self, cents: int) -> str:
         return money(cents)
 
+    def items(self, p: str) -> list[Any]:
+        """A gathered list (or [] when missing / not a list)."""
+        v = self.path(p)
+        return v if isinstance(v, list) else []
+
+    @staticmethod
+    def count_by(items: list[Any], key: str) -> dict[str, int]:
+        """{value of item[key] (dotted path): count}, sorted by key, for report lines."""
+        out: dict[str, int] = {}
+        for it in items or []:
+            k = get_path(it, key) if isinstance(it, dict) else None
+            out[str(k)] = out.get(str(k), 0) + 1
+        return dict(sorted(out.items()))
+
+    @staticmethod
+    def sum_by(items: list[Any], key: str, value: str) -> dict[str, int | float]:
+        """{value of item[key]: sum of item[value]} (numbers only), sorted by key."""
+        out: dict[str, int | float] = {}
+        for it in items or []:
+            if not isinstance(it, dict):
+                continue
+            v = get_path(it, value)
+            if isinstance(v, (int, float)) and not isinstance(v, bool):
+                k = str(get_path(it, key))
+                out[k] = out.get(k, 0) + v
+        return dict(sorted(out.items()))
+
     def render(self, template: str, sign: bool = False, **vars: Any) -> str:
         if template not in self.templates:
             raise KeyError(f"unknown template {template}")

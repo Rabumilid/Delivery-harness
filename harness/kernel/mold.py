@@ -13,7 +13,8 @@ from typing import Any
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
-OPERAND_KEYS = ("fact", "path", "param", "var", "calc", "days_between", "len", "lit")
+OPERAND_KEYS = ("fact", "path", "param", "var", "calc", "days_between", "hours_between", "weekday",
+                "local_time", "local_date", "cutoff", "now", "len", "lit")
 OPS = ("eq", "ne", "lt", "lte", "gt", "gte", "in", "not_in", "missing", "present")
 
 
@@ -111,6 +112,7 @@ class Replies(_M):
 class Mold(_M):
     version: str = "1"
     client: dict[str, Any] = Field(default_factory=dict)
+    timezone: str = ""                      # IANA zone of the client (weekday / local time / dates); "" = each time's own offset
     personas: list[dict[str, Any]] = Field(default_factory=list)
     delivery_kinds: list[KindDef] = Field(default_factory=list)
     facts: list[FactDef] = Field(default_factory=list)

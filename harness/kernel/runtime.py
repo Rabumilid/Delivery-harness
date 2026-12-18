@@ -21,6 +21,7 @@ from harness.kernel.execute import run_calls
 from harness.kernel.extract import ModelExtract, extract
 from harness.kernel.gather import ReadFailed, gather
 from harness.kernel.guards import Call, GuardCtx, prepare
+from harness.kernel.rules import _tz
 from harness.kernel.jobs import JobView, history_rows, period_bounds, period_key, to_effects
 from harness.kernel.manifest import Manifest, check_manifest
 from harness.kernel.mold import Mold, params_at
@@ -363,7 +364,9 @@ class Kernel:
                    deadline: float) -> dict[str, Any]:
         name = str(jdef["name"])
         per = str(jdef.get("period", "day"))
-        pk = period_key(per, now, payload)
+        tz = _tz(getattr(self.mold, "timezone", "") or "")
+        lnow = now.astimezone(tz) if tz is not None and now.tzinfo is not None else now   # client's day / week
+        pk = period_key(per, lnow, payload)
         entity = f"{name}:{pk}"
         kind = jdef.get("kind") or f"schedule.{name}"
         async with self._lock(entity):
@@ -379,8 +382,8 @@ class Kernel:
                 return self._defer(kind, entity, payload, now, f"read failed: {e}", "read_retry")
             params = params_at(self.mold, now)
             pv = policy_version(self.mold, now)
-            since, until = period_bounds(per, now)
-            view = JobView(name, now, pk, params, snap,
+            since, until = period_bounds(per, lnow)
+            view = JobView(name, lnow, pk, params, snap,
                            history_rows(self.store.memos(self.product, since, until)),
                            self.pack.templates, self.mold.replies.sign_off)
             handler = self.pack.jobs.get(str(jdef.get("handler") or name))

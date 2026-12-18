@@ -6,6 +6,7 @@ JSON_ONLY = "\nReply with ONE JSON object only: no prose, no markdown fences. Us
 MOLD_SPEC = """MOLD FORMAT (YAML/JSON object; the kernel validates it):
 version: "1.0.0"
 client: {name, timezone}
+timezone: <IANA zone, e.g. "America/Chicago">   # weekday / local time / dates are read in this zone
 personas: [{id, role, owns: [topic]}]
 delivery_kinds: [{kind, entity, entity_key: payload.<id field>, time: <snapshot path of the item's own time>,
   text: [<snapshot paths holding customer free text>],
@@ -34,7 +35,11 @@ open_questions: [text]
 OPERANDS: {fact: f} {path: alias.field} {param: p} {var: v} {calc: c, key?: k} {days_between: [<op>, "now" or <op>]}
   ({calc: c} names a calc YOU declare in calcs; days_between / len / any / all / not are written directly,
    e.g. {"days_between": [{"path": "x.date"}, "now"]}, {"any": [{"fact": "a"}, {"fact": "b"}]})
-  {len: <op>} {lit: value}
+  {len: <op>} {lit: value} {now: true}
+  TIME (client's zone): {weekday: <op>} -> "mon".."sun"; {local_time: <op>} -> "HH:MM"; {local_date: <op>};
+  {hours_between: [<op>, <op>]}; {cutoff: {date: <op>, days_before: <int or op>, at: "HH:MM"}} -> a time,
+  e.g. {now: true, lte: {cutoff: {date: {path: box.ship_date}, days_before: 2, at: "23:59"}}}
+  PER TYPE: {param: p, key: <op>} reads a param whose value is a map, e.g. {"vip": 5000, "default": 2000}
 CONDITIONS: {all: [..]} {any: [..]} {not: c} or {<operand>, <op>: <operand or literal>} with op in
   eq ne lt lte gt gte in not_in missing present   e.g. {var: age_days, gt: {param: window_days}}
 ACTIONS: {handoff: "reason (id)"} {reply: <template NAME, e.g. "defect_offer">, vars: {name: <operand>}} {note: <template NAME>} {status: <value>}
@@ -62,6 +67,8 @@ def <handler>(view):
     view.history -> list of rows for this period: {"entity", "kind", "state", "status", "rule_id",
                     "policy_version", "at", "money": {<effect name>: <int cents moved>}}
     view.period (e.g. "2026-01-02"), view.now, view.params, view.path("alias.field"), view.money(cents) -> "$1.50"
+    view.items("alias") -> gathered list or []; view.count_by(items, "field") -> {value: n};
+    view.sum_by(items, "field", "qty") -> {value: total}   (period and now are in the client's time zone)
     view.render(<template name>, **values) -> text from the pack's templates
     return {"effects": [{"effect": <effect name>, "args": {"body": <text>}}], "summary": <short text>}
 Never move money from a job. Tests (pytest):

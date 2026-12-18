@@ -184,6 +184,31 @@ async def run_molding(svc: Services, ctx: StageCtx) -> StageResult:
     return await _finish(svc, ctx, repo, data, mold, man, issues, model_used, repaired, change, base, report)
 
 
+def _valid_zone(name: Any) -> str:
+    from zoneinfo import ZoneInfo
+    if not isinstance(name, str) or not name or name.lower() == "unknown":
+        return ""
+    try:
+        ZoneInfo(name)
+        return name
+    except Exception:
+        return ""
+
+
+def _set_timezone(ctx: StageCtx, mold: Mold) -> None:
+    """The client's zone for weekday / local-time / date rules: the world's own (profile) first,
+    then what the mold writer put in client.timezone; an unknown zone stays "" (each time's offset)."""
+    try:
+        prof_tz = C.load_profile(ctx).timing.timezone.value
+    except Exception:
+        prof_tz = None
+    zone = _valid_zone(prof_tz) or _valid_zone(mold.timezone) or _valid_zone((mold.client or {}).get("timezone"))
+    if zone != mold.timezone:
+        events.log("molding.timezone", order_id=ctx.order_id, zone=zone or "(each time's own offset)",
+                   source="profile" if zone and zone == _valid_zone(prof_tz) else "mold")
+    mold.timezone = zone
+
+
 async def _finish(svc: Services, ctx: StageCtx, repo: Any, data: Any, mold: Mold | None, man: dict[str, Any],
                   issues: list[str], model_used: str | None, repaired: int, change: bool, base: Mold | None,
                   report: dict[str, Any]) -> StageResult:
@@ -193,6 +218,7 @@ async def _finish(svc: Services, ctx: StageCtx, repo: Any, data: Any, mold: Mold
         return StageResult("failed", {"critic_issues": blocking(issues)[:20]},
                            note=f"mold still has {len(blocking(issues))} blocking issue(s) after repair: "
                                 + "; ".join(blocking(issues)[:3]))
+    _set_timezone(ctx, mold)
     if change and base is not None and mold.version == base.version:
         parts = (base.version.split(".") + ["0", "0"])[:3]
         mold.version = f"{parts[0]}.{int(parts[1]) + 1 if parts[1].isdigit() else 1}.0"

@@ -20,7 +20,8 @@ from __future__ import annotations
 
 import string
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
 from typing import Any
 
 from harness.kernel.calcs import CalcError
@@ -44,19 +45,59 @@ class _Fmt(string.Formatter):
 _FMT = _Fmt()
 
 
-def _to_date(v: Any) -> date | None:
+OPERANDS = ("fact", "path", "param", "var", "calc", "days_between", "hours_between", "weekday",
+            "local_time", "local_date", "cutoff", "now", "len", "lit", "key")
+WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+
+
+def _tz(name: str | None) -> Any:
+    if not name:
+        return None
+    try:
+        return ZoneInfo(name)
+    except Exception:          # unknown zone name: keep each time's own offset
+        return None
+
+
+def _to_dt(v: Any, tz: Any = None) -> datetime | None:
+    """An aware datetime from a datetime / ISO string (naive values take the mold's zone)."""
+    if isinstance(v, datetime):
+        d = v
+    elif isinstance(v, str) and "T" in v:
+        try:
+            d = datetime.fromisoformat(v.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+    else:
+        return None
+    if d.tzinfo is None and tz is not None:
+        d = d.replace(tzinfo=tz)
+    return d.astimezone(tz) if tz is not None and d.tzinfo is not None else d
+
+
+def _to_date(v: Any, tz: Any = None) -> date | None:
     if v is None:
         return None
-    if isinstance(v, datetime):
-        return v.date()
+    if isinstance(v, datetime) or (isinstance(v, str) and "T" in v):
+        d = _to_dt(v, tz)
+        return d.date() if d is not None else None
     if isinstance(v, date):
         return v
     if isinstance(v, str) and v:
         try:
-            return datetime.fromisoformat(v).date() if "T" in v else date.fromisoformat(v[:10])
+            return date.fromisoformat(v[:10])
         except ValueError:
             return None
     return None
+
+
+def _ordered(left: Any, right: Any, tz: Any) -> tuple[Any, Any]:
+    """Make a datetime comparable with an ISO string on the other side."""
+    if isinstance(left, datetime) and isinstance(right, str):
+        right = _to_dt(right, tz) or right
+    elif isinstance(right, datetime) and isinstance(left, str):
+        left = _to_dt(left, tz) or left
+    return left, right
 
 
 def get_path(obj: Any, path: str) -> Any:
@@ -84,6 +125,7 @@ class Ctx:
         self._calc_memo: dict[str, Any] = {}
         self._evaluating: set[str] = set()
         self.cites: list[str] = []           # cites contributed by calcs used in actions
+        self.tz = _tz(getattr(mold, "timezone", "") or "")   # client's zone: weekday / local time / dates
 
     # operands -------------------------------------------------------------------------------
     def var(self, name: str) -> Any:
@@ -118,7 +160,13 @@ class Ctx:
             if "param" in e:
                 if e["param"] not in self.params:
                     raise RuleError(f"param {e['param']!r} has no value")
-                return self.params[e["param"]]
+                v = self.params[e["param"]]
+                if "key" in e:                      # a param per type, e.g. {param: limit, key: {path: c.tier}}
+                    k = self.value(e["key"]) if isinstance(e["key"], dict) else e["key"]
+                    if not isinstance(v, dict):
+                        raise RuleError(f"param {e['param']!r} is not keyed")
+                    return v.get(k, v.get("default"))
+                return v
             if "var" in e:
                 return self.var(e["var"])
             if "calc" in e:
@@ -126,8 +174,36 @@ class Ctx:
                 return v.get(e["key"]) if "key" in e and isinstance(v, dict) else v
             if "days_between" in e:
                 a, b = (self.value(x) for x in e["days_between"])
-                da, db = _to_date(a), _to_date(b)
+                da, db = _to_date(a, self.tz), _to_date(b, self.tz)
                 return None if da is None or db is None else (db - da).days
+            if "hours_between" in e:
+                a, b = (_to_dt(self.value(x), self.tz) for x in e["hours_between"])
+                return None if a is None or b is None else round((b - a).total_seconds() / 3600, 4)
+            if "weekday" in e:                      # "mon".."sun" in the client's zone
+                d = _to_dt(self.value(e["weekday"]), self.tz)
+                dd = d.date() if d is not None else _to_date(self.value(e["weekday"]), self.tz)
+                return None if dd is None else WEEKDAYS[dd.weekday()]
+            if "local_time" in e:                   # "HH:MM" in the client's zone (compare as text)
+                d = _to_dt(self.value(e["local_time"]), self.tz)
+                return None if d is None else d.strftime("%H:%M")
+            if "local_date" in e:                   # "YYYY-MM-DD" in the client's zone
+                dd = _to_date(self.value(e["local_date"]), self.tz)
+                return None if dd is None else dd.isoformat()
+            if "cutoff" in e:                       # {cutoff: {date: op, days_before: op, at: "HH:MM"}}
+                spec = e["cutoff"] if isinstance(e["cutoff"], dict) else {}
+                dd = _to_date(self.value(spec.get("date")), self.tz)
+                n = self.value(spec.get("days_before", 0)) or 0
+                hh, _, mm = str(spec.get("at") or "23:59").partition(":")
+                if dd is None or not isinstance(n, int):
+                    return None
+                day = dd - timedelta(days=n)
+                try:
+                    return datetime(day.year, day.month, day.day, int(hh), int(mm or 0),
+                                    tzinfo=self.tz or (self.now.tzinfo if self.now else None))
+                except ValueError as err:
+                    raise RuleError(f"bad cutoff time {spec.get('at')!r}") from err
+            if "now" in e:
+                return self.now
             if "len" in e:
                 v = self.value(e["len"])
                 return len(v) if v is not None else 0
@@ -152,8 +228,7 @@ class Ctx:
             return any(self.cond(x) for x in c["any"])
         if "not" in c:
             return not self.cond(c["not"])
-        operand = {k: v for k, v in c.items() if k in ("fact", "path", "param", "var", "calc",
-                                                        "days_between", "len", "lit", "key")}
+        operand = {k: v for k, v in c.items() if k in OPERANDS}
         if not operand:
             raise RuleError(f"condition without operand {sorted(c)}")
         left = self.value(operand)
@@ -175,6 +250,7 @@ class Ctx:
                 return left not in (right or [])
             if left is None or right is None:
                 return False  # an unknown value never satisfies an ordering
+            left, right = _ordered(left, right, self.tz)
             return {"lt": left < right, "lte": left <= right, "gt": left > right,
                     "gte": left >= right}[op]
         return bool(left)

@@ -35,6 +35,19 @@ TOPIC_HINTS: list[tuple[tuple[str, ...], list[str]]] = [
      ["success", "handoff", "changes", "reports"]),
 ]
 DEFAULT_TOPICS = ["rules", "exceptions", "handoff"]
+# phrases in "Responsible for ..." text -> topics (first match per phrase; generic words only)
+PHRASE_TOPICS: list[tuple[tuple[str, ...], list[str]]] = [
+    (("allerg", "safety", "hazard", "recall", "complian", "quality", "danger", "injur", "health"), ["safety"]),
+    (("report", "summar", "packing", "pick list", "manifest", "dashboard", "digest"), ["reports"]),
+    (("cutoff", "cut off", "deadline", "weekday", "shipping day", "delivery day", "schedule"), ["cutoffs"]),
+    (("customer type", "tier", "vip", "wholesale", "member", "plan type", "segment"), ["customer_types"]),
+    (("refund", "credit", "billing", "payment", "charge", "money", "invoice", "fee"), ["limits", "money_flow"]),
+    (("approv", "sign off", "authori"), ["approvals"]),
+    (("escalat", "complain", "exception", "dispute"), ["exceptions", "handoff"]),
+    (("system", "integration", "data", "tool", "outage", "error"), ["systems", "errors"]),
+    (("repl", "message", "tone", "wording", "communicat"), ["replies"]),
+    (("change", "pricing", "policy update"), ["changes"]),
+]
 TOPIC_QUESTIONS = {
     "limits": "What amounts, limits or thresholds apply, and what happens exactly at the limit?",
     "approvals": "Which actions need someone's approval, above what amount, and who decides?",
@@ -52,6 +65,9 @@ TOPIC_QUESTIONS = {
     "handoff": "Which cases must always go to a person instead of the software, and why?",
     "success": "How will you measure whether this software works?",
     "changes": "Which rules or numbers change over time, and from which date does a change apply?",
+    "safety": "Which customer statements or record values must stop the software from acting (safety, allergies, hazards), and what happens instead?",
+    "cutoffs": "Which deadlines or cut-off times apply (weekday, time of day, which time zone), and what happens just before and just after?",
+    "customer_types": "Do different kinds of customers (types, tiers, plans) get different rules or limits? Which exactly?",
     "reports": "Is there a regular summary or report (daily, weekly)? Who receives it, what must it contain, and where should it go?",
 }
 FOLLOWUPS = ["What exceptions apply to that?", "What exact numbers, limits or timing apply there?"]
@@ -74,12 +90,35 @@ INTAKE_SYSTEM = (
 
 
 # ------------------------------------------------------------------ planning
+def responsible_topics(p: Persona) -> list[str]:
+    """Topics from "Responsible for X, Y and Z" in the persona's own text: known phrases map to topics,
+    other phrases become their own short topic (asked as "What should the software know about ...")."""
+    text = f"{p.description}. {p.title}. {p.role}".replace("-", " ")
+    mt = re.search(r"responsib\w*\s+for[:\s]+([^.\n]+)", text, re.I)
+    if not mt:
+        return []
+    out: list[str] = []
+    for ph in re.split(r",|;|/|&|\band\b|\bplus\b", mt.group(1), flags=re.I):
+        ph = re.sub(r"^\s*(the|all|our|any|every)\s+", "", ph.strip().lower())
+        if not ph:
+            continue
+        hit = next((t for words, t in PHRASE_TOPICS if any(re.search(rf"\b{w}", ph) for w in words)), None)
+        if hit:
+            out += hit
+            continue
+        slug = "_".join(re.sub(r"[^a-z ]", " ", ph).split()[:3])[:29]
+        if TOPIC_RE.match(slug):
+            out.append(slug)
+    return list(dict.fromkeys(out))
+
+
 def default_topics(p: Persona) -> list[str]:
+    own = responsible_topics(p)
     text = f" {p.role} {p.title} {p.description} ".lower().replace("-", " ")
     for words, topics in TOPIC_HINTS:     # word-start match ("it" must be a whole word)
         if any(re.search(rf"\b{w}\b" if w == "it" else rf"\b{w}", text) for w in words):
-            return list(topics)
-    return list(DEFAULT_TOPICS)
+            return list(dict.fromkeys(own + list(topics)))
+    return list(dict.fromkeys(own + list(DEFAULT_TOPICS)))
 
 
 def required_topics(prof: WorldProfile) -> list[str]:
@@ -98,7 +137,7 @@ def plan_topics(prof: WorldProfile, model_own: dict[str, list[str]] | None) -> d
     own: dict[str, list[str]] = {}
     for p in prof.view.personas:
         mt = [t for t in (model_own or {}).get(p.id, []) if isinstance(t, str) and TOPIC_RE.match(t)]
-        own[p.id] = list(dict.fromkeys(mt or default_topics(p)))[:6]
+        own[p.id] = list(dict.fromkeys(responsible_topics(p) + (mt or default_topics(p))))[:6]
     owned = {t for ts in own.values() for t in ts}
     for t in required_topics(prof):          # every must-cover topic gets an owner
         if t in owned or not ids:
