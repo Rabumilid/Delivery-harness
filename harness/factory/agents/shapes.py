@@ -366,6 +366,22 @@ def _money_and_cites(m: dict[str, Any]) -> None:
             r["cite"] = [c for c in r["cite"] if not _QID.match(str(c))]
     if isinstance(m.get("approvals"), dict) and isinstance(m["approvals"].get("cite"), list):
         m["approvals"]["cite"] = [c for c in m["approvals"]["cite"] if not _QID.match(str(c))]
+    _approval_effect(m)
+
+
+def _approval_effect(m: dict[str, Any]) -> None:
+    """approvals.effect must be the effect that ASKS (role approval.*). A model often names the money
+    effect there; when exactly one approval effect exists, point at it and mark it as moving no money."""
+    ap, effs = m.get("approvals"), m.get("effects")
+    if not (isinstance(ap, dict) and isinstance(effs, dict)):
+        return
+    asks = [n for n, e in effs.items() if isinstance(e, dict) and str(e.get("role", "")).startswith("approval.")]
+    cur = effs.get(ap.get("effect")) if isinstance(ap.get("effect"), str) else None
+    if len(asks) == 1 and not (isinstance(cur, dict) and str(cur.get("role", "")).startswith("approval.")):
+        ap["effect"] = asks[0]
+    for n in asks:
+        if isinstance(effs[n], dict):
+            effs[n]["money"] = False                      # asking moves no money
 
 
 def _drop_unused_keywordless_facts(m: dict[str, Any]) -> None:

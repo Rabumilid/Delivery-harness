@@ -20,7 +20,9 @@ params: [{name, value, comparison?: strictly_above|at_or_above, source}]
 derive: {var: <operand>}            # named values computed from operands
 calcs: [{name, inputs: [..], returns: "cents"|"money lines"|"value", spec: "exact rule text", examples: [{in: {...}, out: ...}]}]
 effects: {<effect name>: {role: <write role from TOOLS>, money: bool}}
-approvals: ONE object (not a list), omit when nothing needs approval:
+approvals: ONE object (not a list), omit when nothing needs approval. "effect" is the effect that ASKS for
+  approval (role approval.request), never the money effect; rules move money only with {money, calc, approval: true}
+  and the kernel asks above the limit by itself (no separate "ask approval" rule):
   {effect, param, comparison, max_lines_above: 1, subject_template, hold_template, cite: [ids],
    decision_event, on_reject: [<action objects>, e.g. {"handoff": "approval rejected"}]}
 handoff: {note_effect, status_effect, status: <status value>, note_template}

@@ -73,7 +73,23 @@ def critique(mold_dict: Any, prof: WorldProfile, man: dict[str, Any],
         if not r.cite:
             issues.append(f"warn: rule {r.id} cites nothing")
     issues += _fact_issues(mold)
+    issues += _money_issues(mold)
     return mold, issues
+
+
+def _money_issues(mold: Mold) -> list[str]:
+    out: list[str] = []
+    ap = mold.approvals
+    if ap and ap.effect in mold.effects and not mold.effects[ap.effect].role.startswith("approval."):
+        out.append(f"approvals.effect {ap.effect!r} has role {mold.effects[ap.effect].role!r}: it must be the "
+                   f"effect that ASKS for approval (role approval.request), not the one that moves money")
+    for r in mold.rules:
+        for a in r.then:
+            if isinstance(a, dict) and isinstance(a.get("effect"), str) and a["effect"] in mold.effects \
+                    and mold.effects[a["effect"]].money:
+                out.append(f"rule {r.id}: money effect {a['effect']!r} used as a plain effect; write "
+                           f"{{money: {a['effect']}, calc: <calc>, approval: true}} (the kernel applies the limit)")
+    return out
 
 
 def _refs(v: Any, key: str) -> set[str]:

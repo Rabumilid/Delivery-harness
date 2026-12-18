@@ -140,3 +140,11 @@ def test_validator_clean_then_catches_reference_errors():
                    "implemented", "effect 'teleport' is used but not in the effects table",
                    "rule F5: needs a source", "role 'money.credit' not offered by the world"):
         assert needle in text, needle
+
+
+def test_get_path_accepts_snap_prefix_and_indexes():
+    from harness.kernel.rules import get_path
+    snap = {"sub": {"items": [{"sku": "A"}, {"sku": "B"}]}}
+    assert get_path(snap, "snap.sub.items[1].sku") == "B"
+    assert get_path(snap, "sub.items.0.sku") == "A"
+    assert get_path(snap, "sub.items[5].sku") is None

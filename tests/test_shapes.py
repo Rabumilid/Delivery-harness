@@ -169,3 +169,25 @@ def test_critic_flags_keywordless_facts_and_rules_that_cannot_tell_requests_apar
     issues = _fact_issues(m)
     assert any("ctype" in i and "no keywords" in i for i in issues)
     assert any("rules x, y change things" in i for i in issues)
+
+
+def test_approval_effect_points_at_the_asking_effect():
+    d = coerce_mold_output({"mold": {
+        "effects": {"credit": {"role": "credit.issue", "money": True},
+                    "ask": {"role": "approval.request", "money": True}},
+        "approvals": {"effect": "credit", "param": "limit"}, "rules": [{"id": "a", "then": []}]}})
+    m = d["mold"]
+    assert m["approvals"]["effect"] == "ask" and m["effects"]["ask"]["money"] is False
+    assert m["effects"]["credit"]["money"] is True
+
+
+def test_model_bind_sources_are_mapped_to_kernel_sources():
+    from harness.factory.agents.manifest_gen import _fix_hint
+    given, params = {"weeks"}, {"pause_weeks"}
+    assert _fix_hint("weeks", "$param.pause_weeks", given, params) == "$weeks"
+    assert _fix_hint("weeks", "$pause_weeks", given, params) == "$weeks"
+    assert _fix_hint("x", "$param.pause_weeks", given, params) is None      # defaults apply instead
+    assert _fix_hint("x", "$snapshot.sub.id", given, params) == "$snap.sub.id"
+    assert _fix_hint("x", "${entity}", given, params) == "$entity"
+    assert _fix_hint("x", "$unknown", given, params) is None
+    assert _fix_hint("x", "#packing", given, params) == "#packing"          # literals stay

@@ -28,6 +28,51 @@ def _by_role(prof: WorldProfile, access: str) -> dict[str, list[ToolProfile]]:
     return out
 
 
+FIXED_SOURCES = {"entity", "line", "idem", "product", "now", "body", "subject", "amount", "status"}
+
+
+def _rule_args(mold: Mold) -> dict[str, set[str]]:
+    """Effect parameters the rules pass ({effect, args}): bound as $<arg>."""
+    out: dict[str, set[str]] = {}
+
+    def walk(acts: Any) -> None:
+        for a in acts or []:
+            if isinstance(a, dict):
+                if a.get("effect") and isinstance(a.get("args"), dict):
+                    out.setdefault(str(a["effect"]), set()).update(str(k) for k in a["args"])
+                if isinstance(a.get("each"), dict):
+                    walk([a["each"]])
+    for r in mold.rules:
+        walk(r.then)
+    for j in mold.schedule_jobs:
+        walk(j.get("then") if isinstance(j, dict) else None)
+    if mold.handoff.status_effect:
+        out.setdefault(mold.handoff.status_effect, set()).add("status")
+    return out
+
+
+def _fix_hint(arg: str, src: Any, given: set[str], params: set[str]) -> Any:
+    """A model-written source the kernel cannot read ($param.x, $snapshot.x, ${x}) is mapped to one it
+    can, or dropped (None) so the default sources apply."""
+    if not (isinstance(src, str) and src.startswith("$")):
+        return src
+    key = src[1:].strip("{}")
+    for pre, to in (("snapshot.", "snap."), ("snap.", "snap."), ("payload.", "payload.")):
+        if key.startswith(pre):
+            rest = key[len(pre):]
+            return f"${to}{rest}" if rest else None
+    if key.startswith(("p.", "params.", "param.")):
+        key = key.split(".", 1)[1]
+        if arg in given:
+            return f"${arg}"
+        return None
+    if key in FIXED_SOURCES or key in given:
+        return f"${key}"
+    if key in params and arg in given:
+        return f"${arg}"
+    return None
+
+
 def _auto(arg: str, t: ToolProfile, role: str, money: bool, entities: set[str],
           alias_entity: dict[str, str], fields: set[tuple[str, str]], approval: bool = False) -> str | None:
     if arg == t.idempotency_arg:
@@ -81,6 +126,8 @@ def build_manifest(mold: Mold, prof: WorldProfile, hints: dict[str, dict[str, An
         reads[role] = {"tool": t.name, "expect": "list" if listy else "object"}
         man_tools[t.name] = {"access": "read"}
     entities = {k.entity for k in mold.delivery_kinds if k.entity}
+    supplied = _rule_args(mold)
+    pnames = {p.name for p in mold.params}
     for name, e in mold.effects.items():
         cands = writes_by.get(e.role) or []
         if not cands:
@@ -89,14 +136,17 @@ def build_manifest(mold: Mold, prof: WorldProfile, hints: dict[str, dict[str, An
         t = cands[0]
         approval = bool(mold.approvals and name == mold.approvals.effect)
         money = bool(t.money or e.money) and not approval     # asking moves no money
-        hint = dict((hints or {}).get(name) or {})
+        given = supplied.get(name, set())
+        hint = {a: _fix_hint(a, v, given, pnames) for a, v in dict((hints or {}).get(name) or {}).items()}
         props, required = _props(t)
         args: dict[str, Any] = {}
         for a in props:
-            if a in hint:
+            if hint.get(a) is not None:
                 args[a] = hint[a]
                 continue
             src = _auto(a, t, e.role, money, entities, alias_entity, fields, approval)
+            if src is None and a in given:
+                src = f"${a}"
             if src is not None:
                 args[a] = src
             elif a in required:

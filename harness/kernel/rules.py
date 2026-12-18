@@ -102,7 +102,9 @@ def _ordered(left: Any, right: Any, tz: Any) -> tuple[Any, Any]:
 
 def get_path(obj: Any, path: str) -> Any:
     cur = obj
-    for part in path.split("."):
+    if path.startswith("snap."):            # "snap.<alias>.<field>" = "<alias>.<field>"
+        path = path[5:]
+    for part in path.replace("[", ".").replace("]", "").split("."):
         if isinstance(cur, dict):
             cur = cur.get(part)
         elif isinstance(cur, list) and part.isdigit() and int(part) < len(cur):
@@ -216,8 +218,8 @@ class Ctx:
 
     # conditions -----------------------------------------------------------------------------
     def cond(self, c: Any) -> bool:
-        if c is None:
-            return True
+        if c is None or c == {} or c == []:
+            return True                        # an empty condition always matches (catch-all)
         if isinstance(c, bool):
             return c
         if not isinstance(c, dict):
