@@ -11,6 +11,7 @@ from __future__ import annotations
 import ast
 import asyncio
 import json
+import re
 import os
 import string
 import sys
@@ -228,6 +229,10 @@ class Builder:
         if hint:
             prompt += "\n" + hint
         feedback, prev_model, models = "", None, []
+        keep = {}
+        if it.pop("rebuild", False):
+            keep = {rel: (self.repo.path / rel).read_text() for rel in (rel_code, rel_test)
+                    if (self.repo.path / rel).exists()}
         for attempt in range(self.svc.builder_iterations):
             if self.ctx.left() < 20:
                 break
@@ -252,12 +257,17 @@ class Builder:
                 C.write(self.repo.path / rel_test, tests)
                 ok, out = await run_tests(self.repo.path, rel_test, self.svc.test_timeout_s)
             events.log("builder.attempt", order_id=self.ctx.order_id, item=it["id"], attempt=attempt + 1,
-                       model=res.model_id, ok=ok)
+                       model=res.model_id, ok=ok, why="" if ok else C.clip(out, 500))
             if ok:
                 await self._commit(it, [rel_code, rel_test], f"{it['id']} built (attempt {attempt + 1}, {res.model_id})")
                 return {"status": "built", "attempts": attempt + 1, "models": models}
             feedback = f"\nPREVIOUS ATTEMPT FAILED:\n{C.clip(out, 1800)}\nPREVIOUS CODE:\n{C.clip(code, 3000)}"
             prev_model = res.model_id
+        if rel_code in keep:            # a retry after gate feedback failed: the previous build stays
+            for rel, text in keep.items():
+                C.write(self.repo.path / rel, text)
+            events.log("builder.kept_previous", order_id=self.ctx.order_id, item=it["id"])
+            return {"status": "built", "attempts": len(models), "models": models, "kept_previous": True}
         stub = (f"def {name}(c):\n    raise ValueError(\"calc {name} is not supported in this version: "
                 "rules using it hand off\")\n") if kind == "calc" else \
             (f"def {name}(view):\n    return {{\"effects\": [], \"summary\": \"job {name} is not supported in "
@@ -269,8 +279,12 @@ class Builder:
 
     async def templates_item(self, it: dict[str, Any]) -> dict[str, Any]:
         from harness.factory.models.router import StageFallback
-        needs = template_needs(self.m)
+        all_needs = template_needs(self.m)
+        literal = {n: literal_template(n, v) for n, v in all_needs.items() if not TEMPLATE_NAME.match(n)}
+        needs = {n: v for n, v in all_needs.items() if n not in literal}
         status, tpl, model = "fallback", fallback_templates(needs, self.m.replies.sign_off), None
+        if not needs:
+            status = "built"
         if needs:
             try:
                 res = await C.model_json(self.svc, self.ctx, "builder", TEMPLATE_SYSTEM,
@@ -280,10 +294,22 @@ class Builder:
                 status, model = "built", res.model_id
             except StageFallback as e:
                 events.log("builder.templates_fallback", order_id=self.ctx.order_id, reason=e.reason)
+        tpl = {**tpl, **literal}
         C.write(self.repo.path / "pack" / "templates.yaml", yaml.safe_dump(tpl, sort_keys=True, allow_unicode=True))
         await self._commit(it, ["pack/templates.yaml"], f"templates {status} ({len(tpl)})")
         return {"status": "built" if status == "built" else "unsupported", "attempts": 1,
                 "models": [model] if model else [], "fallback": status == "fallback"}
+
+
+TEMPLATE_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_.-]{0,79}$")
+
+
+def literal_template(text: str, need: dict[str, Any]) -> str:
+    """A rule that wrote the reply text where a template name belongs: use the text itself, with
+    any placeholder that is not available escaped so rendering cannot fail."""
+    if not check_templates({text: text}, {text: need}):
+        return text
+    return text.replace("{", "{{").replace("}", "}}")
 
 
 def _raise(issues: list[str]) -> None:
@@ -322,6 +348,7 @@ async def run_building(svc: Services, ctx: StageCtx) -> StageResult:
                 ". Re-read the spec and the rules; check boundaries (> vs >=), rounding, and caps.")
         for it in plan["items"]:
             if it["kind"] == "calc" and failed_rules & set(it.get("rules") or []):
+                it["rebuild"] = it.get("status") == "built"     # keep the working code if the retry fails
                 it["status"] = "todo"
     b = Builder(svc, ctx, repo, m, prof)
     sem = asyncio.Semaphore(max(1, svc.builder_concurrency))

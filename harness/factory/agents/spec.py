@@ -37,7 +37,7 @@ OPERANDS: {fact: f} {path: alias.field} {param: p} {var: v} {calc: c, key?: k} {
   {len: <op>} {lit: value}
 CONDITIONS: {all: [..]} {any: [..]} {not: c} or {<operand>, <op>: <operand or literal>} with op in
   eq ne lt lte gt gte in not_in missing present   e.g. {var: age_days, gt: {param: window_days}}
-ACTIONS: {handoff: "reason (id)"} {reply: <template>, vars: {name: <operand>}} {note: <template>} {status: <value>}
+ACTIONS: {handoff: "reason (id)"} {reply: <template NAME, e.g. "defect_offer">, vars: {name: <operand>}} {note: <template NAME>} {status: <value>}
   {money: <effect>, calc: <calc returning money lines>, approval: true} {effect: <effect>, args: {..}}
 SOURCES: every rule, param and fact has source "<persona>.<question id>" or "page:<id>" or "brief";
   a gap gets default: true and reason. Anything the DSL cannot express becomes a calc (pure code, written later).

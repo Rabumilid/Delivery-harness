@@ -100,3 +100,11 @@ def test_rule_kind_from_id_and_nulls_dropped():
     m = d["mold"]
     assert [r.get("kind") for r in m["rules"]] == ["item.created", "item.settled", "*", "other"]
     assert m["handoff"] == {"status": "x"}
+
+
+def test_reply_text_written_as_template_name_is_used_as_is():
+    from harness.factory.agents.builder import TEMPLATE_NAME, literal_template
+    need = {"kind": "reply", "used_by": ["R"], "cite": [], "vars": {"amount"}}
+    assert not TEMPLATE_NAME.match("Sorry, we will refund {amount}.") and TEMPLATE_NAME.match("defect_offer")
+    assert literal_template("Sorry, we will refund {amount}.", need) == "Sorry, we will refund {amount}."
+    assert literal_template("Use {unknown} here", need) == "Use {{unknown}} here"

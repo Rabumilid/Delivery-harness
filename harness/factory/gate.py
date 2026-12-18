@@ -121,9 +121,11 @@ def check(sc: Any, world: Any, wiring: Wiring, decisions: list[dict[str, Any]], 
         if tool and world.effects_for(tool):
             why.append(f"unexpected effect {name}")
     if ex.cites:
-        rep = pack.mold.replies.effect
-        tool, body = wiring.tool(rep), wiring.arg(rep, "$body")
-        texts = " ".join(str(e["args"].get(body, "")) for e in world.effects_for(tool)) if tool and body else ""
+        texts = ""
+        for eff in (pack.mold.replies.effect, pack.mold.handoff.note_effect):   # reply, or hand-off note
+            tool, body = wiring.tool(eff), wiring.arg(eff, "$body")
+            if tool and body:
+                texts += " " + " ".join(str(e["args"].get(body, "")) for e in world.effects_for(tool))
         missing = [c for c in ex.cites if c not in texts]
         if missing:
             why.append(f"reply does not cite {', '.join(missing)}")

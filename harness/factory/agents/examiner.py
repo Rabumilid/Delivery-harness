@@ -107,8 +107,12 @@ def parse_scenarios(raw: Any, m: Mold, read_tools: set[str], prof: Any = None
                     ) -> tuple[list[Scenario], list[dict[str, Any]]]:
     good, dropped = [], []
     items = (raw or {}).get("scenarios") if isinstance(raw, dict) else None
+    handoff_rules = {r.id for r in m.rules if any(isinstance(a, dict) and "handoff" in a for a in r.then)}
     for i, item in enumerate(items or []):
         normalise_expect(item, set(m.effects), m.handoff.status)
+        ex = item.get("expect") if isinstance(item, dict) else None
+        if isinstance(ex, dict) and ex.get("rule") in handoff_rules and ex.get("status"):
+            ex["status"] = m.handoff.status            # a hand-off rule always ends in the hand-off status
         if prof is not None and isinstance(item, dict) and isinstance(item.get("fixtures"), dict):
             if conform_fixtures(item["fixtures"], prof):
                 events.log("examiner.fixture_renested", scenario=str(item.get("id"))[:80])
@@ -155,6 +159,7 @@ def _user(m: Mold, prof, man: dict[str, Any], only: set[str] | None) -> str:
             "schedule_jobs", "webhooks", "change_policy", "rules")
     d = m.model_dump(by_alias=True, exclude_defaults=True)
     slim = {k: d[k] for k in keep if k in d}
+    slim["handoff"] = m.handoff.model_dump()          # defaults matter: the status value is checked
     reads = "\n".join(f"{role} -> {b['tool']}" for role, b in (man.get("reads") or {}).items())
     binds = "\n".join(f"{e}: {b['tool']}({', '.join(f'{a}={s}' for a, s in b['args'].items())})"
                       for e, b in (man.get("bindings") or {}).items())
