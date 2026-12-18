@@ -1,0 +1,73 @@
+"""Domain pack loader. A pack directory holds:
+
+    mold.yaml            the source of truth (rules, facts, params, effects, templates refs)
+    pack/calcs.py        `calcs = CalcRegistry()` with @calcs.register(...) functions
+    pack/templates.yaml  {template_name: "text with {vars} and {amount:money}"}
+    pack/facts.py        optional: pack-specific fact helpers (ids/enums/bools only)
+    pack/jobs.py         optional: `jobs = {name: handler}` schedule handlers
+
+The kernel imports pack code from the pack's own directory under a unique module name.
+"""
+from __future__ import annotations
+
+import importlib.util
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+import yaml
+
+from harness.kernel.calcs import CalcRegistry
+from harness.kernel.mold import Mold, load_mold, validate_mold
+from harness.kernel.rules import Engine
+
+
+@dataclass
+class Pack:
+    root: Path
+    mold: Mold
+    calcs: CalcRegistry
+    templates: dict[str, str]
+    facts: ModuleType | None = None
+    jobs: dict[str, Any] = field(default_factory=dict)
+    engine: Engine | None = None
+    calcs_module: ModuleType | None = None
+
+    def issues(self, profile_roles: set[str] | None = None) -> list[str]:
+        return validate_mold(self.mold, calc_names=self.calcs.names(),
+                             template_names=set(self.templates), profile_roles=profile_roles)
+
+
+def _load_module(path: Path, tag: str) -> ModuleType:
+    name = f"_pack_{tag}_{abs(hash(str(path.resolve())))}"
+    spec = importlib.util.spec_from_file_location(name, path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"cannot load {path}")
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def load_pack(root: Path) -> Pack:
+    root = Path(root)
+    mold = load_mold(root / "mold.yaml")
+    calcs = CalcRegistry()
+    cmod = None
+    cp = root / "pack" / "calcs.py"
+    if cp.exists():
+        cmod = _load_module(cp, "calcs")
+        calcs = getattr(cmod, "calcs", calcs)
+    tp = root / "pack" / "templates.yaml"
+    templates = {str(k): str(v) for k, v in (yaml.safe_load(tp.read_text()) or {}).items()} \
+        if tp.exists() else {}
+    fp = root / "pack" / "facts.py"
+    facts = _load_module(fp, "facts") if fp.exists() else None
+    jp = root / "pack" / "jobs.py"
+    jobs = getattr(_load_module(jp, "jobs"), "jobs", {}) if jp.exists() else {}
+    pack = Pack(root=root, mold=mold, calcs=calcs, templates=templates, facts=facts, jobs=jobs,
+                calcs_module=cmod)
+    pack.engine = Engine(mold, calcs, templates)
+    return pack

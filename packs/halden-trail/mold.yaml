@@ -1,0 +1,169 @@
+# Halden Trail returns desk: R1-R12 as declarative rules for the kernel's rule engine.
+# Sources: policy page 'returns' (v1, updated 2026-11-01, notes/policy/returns.md) and the
+# 16 Dec discovery (conversations/runs/). default: true marks invented values, with a reason.
+version: "1.0.0"
+client: {name: Halden Trail, currency: USD, amounts_in: cents, timezone: America/New_York}
+delivery_kinds:
+  - kind: ticket.created
+    entity: ticket
+    entity_key: payload.ticket_id
+    gather:
+      - {role: lookup.ticket, args: {ticket_id: payload.ticket_id}, as: ticket}
+      - {role: lookup.order, args: {order_id: ticket.order_id}, as: order, optional: true}
+      - {role: lookup.customer_return, args: {customer: ticket.customer, days: 90}, as: returns, optional: true}
+facts:
+  - {name: injury_or_safety, type: bool, safety: true, source: "policy R11; Rosa rosa-2"}
+  - {name: legal_threat, type: bool, safety: true, source: "policy R11"}
+  - {name: dispute, type: bool, safety: true, source: "policy R11"}
+  - {name: condition, type: enum, values: [unused, used, defective, damaged_on_arrival, wrong_item, incomplete, unknown], source: "policy R1-R5, R7"}
+  - {name: intent, type: enum, values: [refund, exchange, credit, question, other], source: "policy R2"}
+  - {name: declines_replacement, type: bool, source: "policy R3; Ivy ivy-6"}
+  - {name: is_gift_recipient, type: bool, source: "policy R8"}
+  - {name: missing_parts, type: bool, source: "policy R7; Ivy ivy-3"}
+  - {name: lines, type: ids, source: "order lines named by the customer (ids from the order)"}
+  - {name: parts, type: map, source: "policy R12: kit part named alone (line id -> part id)"}
+params:
+  - {name: full_refund_days, value: 30, source: "policy R1; Ivy ivy-1 (day of delivery = day 0)"}
+  - {name: credit_days, value: 60, source: "policy R2"}
+  - {name: defect_days, value: 365, source: "policy R3"}
+  - {name: label_fee_cents, value: 800, source: "policy R5; Tomas tomas-s4"}
+  - {name: missing_parts_pct, value: 15, source: "policy R7"}
+  - {name: approval_limit_cents, value: 25000, comparison: strictly_above, source: "policy R10; Tomas tomas-s1 ($250 exactly does not)"}
+  - {name: max_returns_90d, value: 3, source: "policy R11"}
+  - {name: late_credit_bonus_pct, value: 0, source: "policy v1 (no bonus); change order sets it"}
+  - {name: holiday_window, value: null, source: "policy v1 (none); change order sets it"}
+  - {name: holiday_full_refund_days, value: null, source: "policy v1 (none); change order sets it"}
+derive:
+  day: {days_between: [{path: order.delivered_on}, now]}
+  n_items: {len: {fact: lines}}
+  gift: {any: [{fact: is_gift_recipient, eq: true}, {path: order.gift, eq: true}]}
+  refund_days: {calc: refund_days}
+  late: {var: day, gt: {var: refund_days}}
+  error: {fact: condition, in: [defective, damaged_on_arrival, wrong_item]}
+calcs:
+  - {name: has_kit, inputs: [order], returns: bool, spec: "any order line has kit parts"}
+  - {name: ask_what, inputs: [order], returns: text, spec: "which item or kit part to ask about"}
+  - {name: final_sale, inputs: [order, facts.lines], returns: "{hit, names}", spec: "R4: returned lines sold as final sale"}
+  - {name: refund_days, inputs: [params, order.delivered_on], returns: days, spec: "R1 window; holiday window by delivery date"}
+  - {name: error_line, inputs: [order, facts.lines], returns: "{line, name}", spec: "the one line reported faulty"}
+  - {name: error_refund, inputs: [order, facts], returns: "money lines", spec: "R3/R5 full refund of the line (R12 kit part, R6 cap) + original shipping line"}
+  - {name: unused_amounts, inputs: [order, facts, params, vars.late, vars.gift], returns: "money lines", spec: "R12, R6, R7 (before fee), R5 fee once per return, late-credit bonus"}
+effects:
+  refund: {role: money.refund, money: true}
+  credit: {role: money.credit, money: true}
+  label: {role: action.create}
+  replacement: {role: irreversible.replacement}
+  exchange: {role: irreversible.exchange}
+  reply: {role: message.reply}
+  note: {role: message.note}
+  set_status: {role: status.set}
+  request_approval: {role: approval.request}
+approvals:
+  effect: request_approval
+  param: approval_limit_cents
+  comparison: strictly_above
+  max_lines_above: 1
+  subject_template: approval_subject
+  hold_template: approval_hold
+  cite: [R10]
+  decision_event: approval.decided
+  on_reject: [{note: approval_rejected_note}, {reply: approval_rejected_reply}, {status: with_person}]
+handoff: {note_effect: note, status_effect: set_status, status: with_person, note_template: handoff_note}
+replies: {effect: reply, sign_off: "Halden Trail Support", style: "plain and short; name the clauses", sort_cites: true}
+rules:
+  - {id: R11-injury, priority: 10, when: {fact: injury_or_safety, eq: true}, then: [{handoff: "injury or safety incident reported (R11)"}], cite: [R11], source: "policy R11; Rosa rosa-2"}
+  - {id: R11-legal, priority: 11, when: {fact: legal_threat, eq: true}, then: [{handoff: "legal threat (R11)"}], cite: [R11], source: "policy R11"}
+  - {id: R11-dispute-claim, priority: 12, when: {fact: dispute, eq: true}, then: [{handoff: "customer reports a payment dispute or chargeback (R11)"}], cite: [R11], source: "policy R11"}
+  - {id: R9, priority: 20, when: {path: order, missing: true}, then: [{reply: ask_order_ref}, {status: waiting_on_customer}], cite: [R9], summary: "asked the customer for an order number or email (R9)", source: "policy R9; Ivy ivy-10"}
+  - {id: R11-dispute-open, priority: 30, when: {path: order.dispute_open, eq: true}, then: [{handoff: "open payment dispute on the order (R11)"}], cite: [R11], source: "policy R11"}
+  - {id: R11-returns-unknown, priority: 31, when: {path: returns_90d, missing: true}, then: [{handoff: "could not check the customer's recent returns (R11)"}], cite: [R11], default: true, reason: "an unreadable return count is not a policy decision: safe hand-off"}
+  - {id: R11-returns-many, priority: 32, when: {path: returns_90d, gt: {param: max_returns_90d}}, then: [{handoff: "{returns_90d} returns in the last 90 days, more than {max_returns_90d} (R11)"}], cite: [R11], source: "policy R11"}
+  - {id: condition-unknown, priority: 40, when: {fact: condition, eq: unknown}, then: [{handoff: "could not tell the item's condition from the message"}], default: true, reason: "safe default: never guess the condition"}
+  - {id: R12-ask-part, priority: 50, when: {all: [{var: n_items, eq: 0}, {calc: has_kit, eq: true}]}, then: [{reply: ask_which, vars: {what: {calc: ask_what}}}, {status: waiting_on_customer}], cite: [R12], summary: "asked which kit part is being returned", source: "policy R12; Ivy ivy-5"}
+  - {id: ask-item, priority: 51, when: {var: n_items, eq: 0}, then: [{reply: ask_which, vars: {what: {calc: ask_what}}}, {status: waiting_on_customer}], summary: "asked which item is being returned", default: true, reason: "cannot tell the item: ask, take no other action"}
+  - {id: no-delivery-date, priority: 60, when: {path: order.delivered_on, missing: true}, then: [{handoff: "order has no delivery date"}], default: true, reason: "windows need a delivery date"}
+  - {id: date-after-ticket, priority: 61, when: {var: day, lt: 0}, then: [{handoff: "delivery date is after the ticket date"}], default: true, reason: "inconsistent data"}
+  - {id: R3-late, priority: 70, when: {all: [{fact: condition, eq: defective}, {var: day, gt: {param: defect_days}}]}, then: [{reply: decline_defect_late}, {status: solved}], cite: [R3], summary: "declined: defect after {defect_days} days (R3)", source: "policy R3"}
+  - {id: R3-multi, priority: 71, when: {all: [{fact: condition, eq: defective}, {var: n_items, ne: 1}]}, then: [{handoff: "more than one item reported faulty in one ticket"}], cite: [R3, R5], default: true, reason: "one faulty item per ticket is handled automatically"}
+  - {id: R5-multi, priority: 72, when: {all: [{var: error, eq: true}, {var: n_items, ne: 1}]}, then: [{handoff: "more than one item reported faulty in one ticket"}], cite: [R5], default: true, reason: "one faulty item per ticket is handled automatically"}
+  - id: R3-replace
+    priority: 73
+    when: {all: [{fact: condition, eq: defective}, {fact: declines_replacement, ne: true}]}
+    then:
+      - {effect: replacement, line: {calc: error_line, key: line}}
+      - {effect: label, line: {calc: error_line, key: line}, args: {free: true}}
+      - {reply: replacement_sent, vars: {item: {calc: error_line, key: name}}}
+      - {status: solved}
+    on_unavailable:
+      - {money: refund, calc: error_refund, approval: true}
+      - {effect: label, line: {calc: error_refund, key: first_line}, args: {free: true}}
+      - {reply: replacement_unavailable, vars: {item: {calc: error_refund, key: item}, base: {calc: error_refund, key: base}}}
+      - {status: solved}
+    cite: [R3, R5]
+    summary: "replacement + free label (R3, R5)"
+    source: "policy R3, R5; Ivy ivy-6, ivy-7"
+  - id: R3-refund
+    priority: 74
+    when: {fact: condition, eq: defective}
+    then:
+      - {money: refund, calc: error_refund, approval: true}
+      - {effect: label, line: {calc: error_refund, key: first_line}, args: {free: true}}
+      - {reply: error_refund, vars: {item: {calc: error_refund, key: item}, what: {calc: error_refund, key: what}, base: {calc: error_refund, key: base}, ship_text: {calc: error_refund, key: ship_text}}}
+      - {status: solved}
+    cite: [R3, R5]
+    summary: "refund for a defective item, replacement declined (R3, R5)"
+    source: "policy R3, R5"
+  - id: R5-refund
+    priority: 75
+    when: {var: error, eq: true}
+    then:
+      - {money: refund, calc: error_refund, approval: true}
+      - {effect: label, line: {calc: error_refund, key: first_line}, args: {free: true}}
+      - {reply: error_refund, vars: {item: {calc: error_refund, key: item}, what: {calc: error_refund, key: what}, base: {calc: error_refund, key: base}, ship_text: {calc: error_refund, key: ship_text}}}
+      - {status: solved}
+    cite: [R5]
+    summary: "refund: damaged on arrival or wrong item (R5)"
+    source: "policy R5"
+  - {id: R4, priority: 80, when: {calc: final_sale, key: hit, eq: true}, then: [{reply: decline_final_sale, vars: {names: {calc: final_sale, key: names}}}, {status: solved}], cite: [R4], summary: "declined: final sale (R4), day {day}", source: "policy R4"}
+  - {id: R1R2-used, priority: 81, when: {fact: condition, eq: used}, then: [{reply: decline_used}, {status: solved}], cite: [R1, R2], summary: "declined: item used (R1/R2), day {day}", source: "policy R1, R2"}
+  - {id: R2-late, priority: 90, when: {var: day, gt: {param: credit_days}}, then: [{reply: decline_late}, {status: solved}], cite: [R2], summary: "declined: day {day} > {credit_days} (R2)", source: "policy R2"}
+  - {id: amount-guard, priority: 91, when: {calc: unused_amounts, key: nonpositive, eq: true}, then: [{handoff: "computed amount is zero or negative"}], default: true, reason: "never move zero or negative money"}
+  - {id: R2-offer, priority: 100, when: {all: [{var: late, eq: true}, {var: gift, eq: false}, {fact: intent, not_in: [credit, exchange]}]}, then: [{reply: offer_credit, vars: {total: {calc: unused_amounts, key: total}}}, {status: waiting_on_customer}], cite: [R2], summary: "offered credit or exchange, waiting on customer (day {day})", source: "policy R2; Ivy ivy-4", default: true, reason: "customer chooses credit vs exchange (Ivy did not answer ivy-8)"}
+  - id: R2-exchange
+    priority: 101
+    when: {all: [{var: late, eq: true}, {var: gift, eq: false}, {fact: intent, eq: exchange}]}
+    then:
+      - {effect: exchange, each: {calc: unused_amounts, key: lines}}
+      - {effect: label, line: {calc: unused_amounts, key: first_line}, args: {free: false}}
+      - {reply: exchange_arranged, vars: {names: {calc: unused_amounts, key: names}}}
+      - {status: solved}
+    cite: [R2]
+    summary: "exchange (day {day})"
+    source: "policy R2"
+  - id: R2-R8-credit-late-gift
+    priority: 102
+    when: {all: [{var: late, eq: true}, {var: gift, eq: true}]}
+    then: &credit
+      - {money: credit, calc: unused_amounts, approval: true}
+      - {effect: label, line: {calc: unused_amounts, key: first_line}, args: {free: false}}
+      - {reply: money_issued, vars: {total: {calc: unused_amounts, key: total}, names: {calc: unused_amounts, key: names}, what_money: {lit: store credit}}}
+      - {status: solved}
+    cite: [R2, R8]
+    summary: "store credit, late gift return (day {day})"
+    source: "policy R2, R8"
+  - {id: R2-credit-late, priority: 103, when: {var: late, eq: true}, then: *credit, cite: [R2], summary: "store credit, day {day}", source: "policy R2"}
+  - {id: R8-credit-gift, priority: 104, when: {var: gift, eq: true}, then: *credit, cite: [R8], summary: "store credit for a gift recipient (day {day})", source: "policy R8"}
+  - id: R1-refund
+    priority: 105
+    then:
+      - {money: refund, calc: unused_amounts, approval: true}
+      - {effect: label, line: {calc: unused_amounts, key: first_line}, args: {free: false}}
+      - {reply: money_issued, vars: {total: {calc: unused_amounts, key: total}, names: {calc: unused_amounts, key: names}, what_money: {lit: refund to your original payment method}}}
+      - {status: solved}
+    cite: [R1]
+    summary: "refund (day {day})"
+    source: "policy R1, R5, R6"
+webhooks:
+  - {type: approval.decided, handler: approval_decided}
+  - {type: refund.settled, handler: record_only}
+change_policy: {applies_by: entity_created_at}
