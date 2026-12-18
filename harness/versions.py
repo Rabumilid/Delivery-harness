@@ -11,6 +11,7 @@ import time
 import httpx
 
 from harness import config, events, store
+from harness.factory.gitprovider import child_env
 
 _procs: dict[tuple[str, str], subprocess.Popen] = {}
 
@@ -47,7 +48,8 @@ async def start(product_id: str, version: str, wait_s: float = 30.0) -> int:
         if h and h.get("version") == version and h.get("product_id") == product_id:
             return row["port"]
     port = free_port()
-    env = dict(os.environ, APP_VERSION=version, APP_PRODUCT_ID=product_id)
+    # app processes never see the git/bot token (product code runs there)
+    env = dict(child_env(), APP_VERSION=version, APP_PRODUCT_ID=product_id)
     log_path = config.VAR_DIR / f"app-{product_id}-{version}.log"
     log_path.parent.mkdir(parents=True, exist_ok=True)
     proc = subprocess.Popen(
