@@ -55,7 +55,7 @@ async def main() -> int:
     ap.add_argument("--profile", default=str(ROOT / "notes/profiles/halden-order-1/world_profile.json"))
     ap.add_argument("--answers", default=str(ROOT / "conversations/halden-order-1.jsonl"))
     ap.add_argument("--budget", default="")
-    ap.add_argument("--minutes", type=float, default=40.0)
+    ap.add_argument("--minutes", type=float, default=60.0)
     ap.add_argument("--request", default="")
     args = ap.parse_args()
     os.environ["FACTORY_REHEARSAL"] = "1"

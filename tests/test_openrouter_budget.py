@@ -367,7 +367,11 @@ async def test_openrouter_caps_reasoning_and_empty_truncated_answer_fails_over(m
     with pytest.raises(ProviderError) as e:
         await p.complete(orm, MSG, json_mode=True, timeout_s=5, max_tokens=50, stage="s", reasoning_effort="low")
     assert e.value.kind == "truncated"
-    assert seen[0]["reasoning"] == {"effort": "low", "exclude": True}
+    assert seen[0]["reasoning"] == {"enabled": False}                   # thinking off at "low"
+    seen.clear()
+    with pytest.raises(ProviderError):
+        await p.complete(orm, MSG, json_mode=True, timeout_s=5, max_tokens=50, stage="s", reasoning_effort="high")
+    assert seen[0]["reasoning"] == {"effort": "high", "exclude": True}
 
 
 def test_parse_json_tolerates_prose_and_trailing_commas():

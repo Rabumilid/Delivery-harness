@@ -6,8 +6,8 @@ concurrency: 2            # orders orchestrated at once (free-tier model limits)
 release_margin: 0.25      # keep 25 % of the real-time build window unused
 max_build_iterations: 3   # build <-> gate rounds before the fallback release
 stages:
-  discovering: {share: 0.30, max_s: 900, on_timeout: continue}   # keep the answers we have
-  molding:     {share: 0.12, max_s: 300, on_timeout: fallback}
+  discovering: {share: 0.24, max_s: 900, on_timeout: continue}   # keep the answers we have
+  molding:     {share: 0.18, max_s: 600, on_timeout: fallback}
   planning:    {share: 0.02, max_s: 60,  on_timeout: fallback}
   examining:   {share: 0.10, max_s: 300, on_timeout: continue}   # gate uses checks written so far
   building:    {share: 0.26, max_s: 900, on_timeout: fallback}

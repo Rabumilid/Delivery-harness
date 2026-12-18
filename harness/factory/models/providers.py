@@ -6,6 +6,8 @@ complete() returns a Reply or raises ProviderError with kind:
 """
 from __future__ import annotations
 
+import asyncio
+
 import json
 from dataclasses import dataclass
 from pathlib import Path
@@ -64,8 +66,9 @@ async def _post(url: str, headers: dict, body: dict, timeout_s: float,
                 transport: httpx.AsyncBaseTransport | None) -> dict:
     try:
         async with httpx.AsyncClient(timeout=timeout_s, transport=transport) as c:
-            r = await c.post(url, headers=headers, json=body)
-    except httpx.TimeoutException:
+            # total deadline: httpx timeouts are per read, and keep-alive bytes would reset them
+            r = await asyncio.wait_for(c.post(url, headers=headers, json=body), timeout=timeout_s)
+    except (httpx.TimeoutException, asyncio.TimeoutError):
         raise ProviderError("transient", f"timeout after {timeout_s:.0f} s") from None
     except httpx.HTTPError as e:
         raise ProviderError("transient", f"connection error: {type(e).__name__}") from None
@@ -100,8 +103,10 @@ class OpenAICompatProvider:
         headers = {"Authorization": f"Bearer {spec.api_key}"}
         if spec.provider == "openrouter":
             body["usage"] = {"include": True}       # response carries the actual cost
-            # reasoning models otherwise spend the whole max_tokens thinking and return no answer
-            body["reasoning"] = {"effort": reasoning_effort or "low", "exclude": True}
+            # reasoning models otherwise spend the whole max_tokens thinking and return no answer:
+            # thinking is OFF unless the stage asks for medium/high (then bounded and hidden)
+            body["reasoning"] = {"effort": reasoning_effort, "exclude": True} \
+                if reasoning_effort in ("medium", "high") else {"enabled": False}
             headers.update(openrouter_headers())
         data = await _post(spec.base_url.rstrip("/") + "/chat/completions", headers, body,
                            timeout_s, self.transport)

@@ -553,9 +553,10 @@ class ModelRouter:
                     break
                 bucket.take(est_tokens)
                 t0 = self.clock()
+                attempt_s = min(remaining, pol.attempt_timeout_s or remaining)
                 try:
                     reply = await provider.complete(m, messages, json_mode=json_mode,
-                                                    timeout_s=remaining, max_tokens=max_tokens,
+                                                    timeout_s=attempt_s, max_tokens=max_tokens,
                                                     stage=stage,
                                                     reasoning_effort=pol.reasoning_effort)
                 except ProviderError as e:

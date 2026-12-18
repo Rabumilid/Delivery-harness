@@ -33,26 +33,30 @@ stages:
     chain: [model:gemini-3.8-flash, model:or-glm-5.3-flash, provider:nvidia]
     escalate: [model:gemini-4-hydrogen]
     timeout_s: 120
+    attempt_timeout_s: 60
     max_tokens: 2000
     max_cost_per_call: 0.01
     reason: question wording decides what people reveal; free Gemini first, cheap OpenRouter model only if Gemini fails
   mold_writer:
     chain: [model:or-deepseek-v4-flash, model:gemini-3.8-flash, provider:nvidia]
     escalate: [model:or-deepseek-v4-pro, model:gemini-4-hydrogen]
-    timeout_s: 120
+    timeout_s: 280
+    attempt_timeout_s: 140
     max_tokens: 16000
     max_cost_per_call: 0.05
     reason: mold errors spread into every later stage; cheap paid coder first, one tier up only when the critic or schema rejects it, free Gemini when money runs short
   builder:
     chain: [model:or-deepseek-v4-flash, model:gemini-3.8-flash, provider:nvidia]
     escalate: [model:or-deepseek-v4-pro, model:gemini-4-hydrogen]
-    timeout_s: 120
+    timeout_s: 180
+    attempt_timeout_s: 90
     max_tokens: 8000
     max_cost_per_call: 0.02
     reason: code correctness; one issue at a time; escalate one tier up only when unit tests fail twice or output is invalid
   intake:
     chain: [model:gemini-3.5-flash-lite, model:or-glm-5.3-flash, model:groq-fast]
-    timeout_s: 60
+    timeout_s: 90
+    attempt_timeout_s: 40
     max_tokens: 4000
     max_cost_per_call: 0.005
     reason: short structured outputs (folded into discovery planning); free model first
@@ -104,3 +108,7 @@ changelog:
     change: OpenRouter calls send reasoning {effort low, exclude}; max_tokens intake 1500->4000, mold_writer 6000->16000 (per-call cap 0.03->0.05), builder 4000->8000; groq-fast disabled
     reason: "rehearsal 1: deepseek-v4-flash/pro and glm-5.3-flash used their whole max_tokens on hidden reasoning and returned empty answers (mold writer failed -> safe-pack fallback); groq-fast answered HTTP 404 (model not available to this key)"
     measured_effect: "pending: rehearsal 2"
+  - at: "2026-12-18"
+    change: OpenRouter thinking OFF (reasoning enabled false) unless a stage asks for medium/high; total per-request deadline; per-attempt timeouts (mold_writer 140 of 280 s, builder 90 of 180 s, intake 40 of 90 s, discovery 60 of 120 s)
+    reason: "rehearsal 2: deepseek-v4-flash ignored effort low, thought for 195 s, used all 16000 tokens and answered nothing; the 120 s stage timeout did not stop it (keep-alive bytes reset the per-read timeout), so no fallback model had time left"
+    measured_effect: "pending: rehearsal 3"

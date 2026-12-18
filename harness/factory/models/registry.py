@@ -178,6 +178,7 @@ class StagePolicy:
     escalate: list[str] = field(default_factory=list)   # tried first on invalid output
     never_providers: list[str] = field(default_factory=list)
     max_tokens: int = 4096
+    attempt_timeout_s: float | None = None    # one model's share of timeout_s (leaves time to fail over)
     max_cost_per_call: float | None = None   # USD; a paid call estimated above this is skipped
     free_only: bool = False                  # never a paid model for this stage
 
@@ -239,6 +240,8 @@ def load_routing(path: Path | None = None) -> RoutingPolicy:
                                    escalate=list(s.get("escalate") or []),
                                    never_providers=list(s.get("never_providers") or []),
                                    max_tokens=int(s.get("max_tokens", 4096)),
+                                   attempt_timeout_s=(float(s["attempt_timeout_s"])
+                                                      if s.get("attempt_timeout_s") else None),
                                    max_cost_per_call=(float(s["max_cost_per_call"])
                                                       if s.get("max_cost_per_call") is not None else None),
                                    free_only=bool(s.get("free_only")))
