@@ -118,9 +118,10 @@ async def test_deliver_fits_the_schema_on_every_path(door, monkeypatch):
     assert fits(out, "r-ok") == {"request_id": "r-ok", "status": "handled", "summary": "done",
                                  "served_by_version": "1.2.0"}
 
-    # app answers off-schema (unknown status, null summary): rejected with a summary
+    # app answers off-schema (unknown status, null summary): rejected with a summary.
+    # ("failed" is different: the door treats it as unfinished work and answers deferred.)
     async def odd(route, body, timeout=0):
-        return {"status": "failed", "summary": None, "error": "boom"}
+        return {"status": "done-ish", "summary": None, "error": "boom"}
     monkeypatch.setattr(router, "forward", odd)
     out, _ = await relay.handle(d("r-odd"))
     assert fits(out, "r-odd")["status"] == "rejected" and out["summary"]
