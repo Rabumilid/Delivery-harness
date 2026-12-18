@@ -1,6 +1,7 @@
 """Mold writer: requirements + interview answers + policy pages + compact profile -> mold.yaml and
-pack/manifest.yaml. One model call, then the deterministic critic; its issues go back for one
-repair pass; still blocking -> the stage fails and the orchestrator releases the safe fallback.
+pack/manifest.yaml. New product: two sections (frame, then rules + calcs; molding_sections.py), each
+validated by the deterministic critic with one repair pass; failing rules become marked defaults
+(dropped, or one catch-all hand-off per kind); only a broken frame fails the stage.
 
 Change order: the current mold + the change text -> the full updated mold (minor version bump,
 stable rule ids, dated param versions); the planner then rebuilds only what changed."""
@@ -20,6 +21,7 @@ from harness.factory.agents import common as C
 from harness.factory.agents.common import Services
 from harness.factory.agents.critic import blocking, critique
 from harness.factory.agents.manifest_gen import build_manifest
+from harness.factory.agents.molding_sections import write_sectioned
 from harness.factory.agents.spec import MOLD_SPEC
 from harness.factory.orchestrator import StageCtx, StageResult
 from harness.kernel.mold import Mold
@@ -107,6 +109,20 @@ def _evaluate(d: dict[str, Any], prof) -> tuple[Mold | None, dict[str, Any], lis
 REPAIR_PASSES = 2
 
 
+def _frame_shape(d: Any) -> None:
+    coerce_mold_output(d)
+    if not isinstance(d, dict) or not isinstance(d.get("mold"), dict) or \
+            not isinstance(d["mold"].get("delivery_kinds"), list) or not d["mold"]["delivery_kinds"]:
+        raise ValueError('need {"mold": {... delivery_kinds: [...] ...}, "bind": {...}, "caps": {...}}')
+
+
+def _rules_shape(d: Any) -> None:
+    coerce_mold_output(d)
+    m = d.get("mold") if isinstance(d, dict) else None
+    if not isinstance(m, dict) or not isinstance(m.get("rules"), list) or not m["rules"]:
+        raise ValueError('need {"rules": [...], "calcs": [...]}')
+
+
 async def run_molding(svc: Services, ctx: StageCtx) -> StageResult:
     from harness.factory.models.router import StageFallback
     prof = C.load_profile(ctx)
@@ -123,6 +139,26 @@ async def run_molding(svc: Services, ctx: StageCtx) -> StageResult:
     user = _user_prompt(ctx, prof, base, repo.path)
     if change:
         user = f"CHANGE REQUEST: {C.clip(ctx.order.get('request_text') or '', 3000)}\n" + user
+    report: dict[str, Any] = {}
+    if not change:                                 # new product: two sections (frame, rules)
+        used: list[str] = []
+
+        async def ask(extra: str, text: str) -> Any:
+            res = await C.model_json(svc, ctx, "mold_writer", MOLD_SYSTEM + extra, text,
+                                     validate=_frame_shape if "FRAME only" in extra else _rules_shape)
+            used.append(res.model_id)
+            return res.data
+        try:
+            data, mold, man, issues, report = await write_sectioned(
+                ask, lambda d: _evaluate(d, prof), user, {"order_id": ctx.order_id})
+        except StageFallback as e:
+            return StageResult("failed", note=f"mold writer unavailable: {e.reason}")
+        if data is None:
+            return StageResult("failed", {"critic_issues": blocking(issues)[:20]},
+                               note="mold frame still has blocking issues after repair: "
+                                    + "; ".join(blocking(issues)[:3]))
+        model_used, repaired = (used[-1] if used else None), int(report.get("calls", 1)) - 1
+        return await _finish(svc, ctx, repo, data, mold, man, issues, model_used, repaired, change, base, report)
     try:
         res = await C.model_json(svc, ctx, "mold_writer", system, user, validate=_shape)
     except StageFallback as e:
@@ -145,8 +181,14 @@ async def run_molding(svc: Services, ctx: StageCtx) -> StageResult:
         if (mold is None and mold2 is not None) or \
                 ((mold2 is not None) == (mold is not None) and len(blocking(issues2)) <= len(blocking(issues))):
             data, mold, man, issues, model_used = data2, mold2, man2, issues2, res2.model_id
+    return await _finish(svc, ctx, repo, data, mold, man, issues, model_used, repaired, change, base, report)
+
+
+async def _finish(svc: Services, ctx: StageCtx, repo: Any, data: Any, mold: Mold | None, man: dict[str, Any],
+                  issues: list[str], model_used: str | None, repaired: int, change: bool, base: Mold | None,
+                  report: dict[str, Any]) -> StageResult:
     C.write_json(repo.path / "requirements" / "critic.json",
-                 {"issues": issues, "repaired": repaired, "model": model_used})
+                 {"issues": issues, "repaired": repaired, "model": model_used, "sections": report})
     if mold is None or blocking(issues):
         return StageResult("failed", {"critic_issues": blocking(issues)[:20]},
                            note=f"mold still has {len(blocking(issues))} blocking issue(s) after repair: "
@@ -164,5 +206,7 @@ async def run_molding(svc: Services, ctx: StageCtx) -> StageResult:
     return StageResult("ok", {"mold_version": mold.version, "mold_hash": C.h(out), "repo_dir": str(repo.path),
                               "commit_sha": sha or ""},
                        note=f"mold {mold.version}: {len(mold.rules)} rules, {len(mold.calcs)} calcs, "
-                            f"{len(mold.schedule_jobs)} jobs" + (" (repaired)" if repaired else ""),
+                            f"{len(mold.schedule_jobs)} jobs" + (" (repaired)" if repaired else "")
+                            + (f", default rules: {report['rules_default']}" if report.get("rules_default") else "")
+                            + (", jobs dropped" if report.get("jobs_dropped") else ""),
                        commit_sha=sha)
