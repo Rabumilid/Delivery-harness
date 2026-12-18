@@ -51,22 +51,39 @@ def _rule_args(mold: Mold) -> dict[str, set[str]]:
     return out
 
 
-def _fix_hint(arg: str, src: Any, given: set[str], params: set[str]) -> Any:
-    """A model-written source the kernel cannot read ($param.x, $snapshot.x, ${x}) is mapped to one it
-    can, or dropped (None) so the default sources apply."""
+_DATED = object()          # a parameter with dated versions: never frozen into a literal
+
+
+def _param_literal(name: str, params: Any) -> Any:
+    """The value of a plain (undated) parameter, for a tool argument no rule passes (e.g. a channel)."""
+    if isinstance(params, dict) and name in params and params[name] is not _DATED:
+        return params[name]
+    return None
+
+
+def _lit(v: str) -> Any:
+    return int(v) if v.lstrip("-").isdigit() else v
+
+
+def _fix_hint(arg: str, src: Any, given: set[str], params: Any) -> Any:
+    """A model-written source the kernel cannot read ($param.x, $snapshot.x, ${x}, $lit.x) is mapped to
+    one it can, or dropped (None) so the default sources apply."""
     if isinstance(src, dict):                     # {"literal": v} / {"path": p} / {"param": x}
         if len(src) == 1 and next(iter(src)) in ("literal", "value", "const", "constant"):
             return next(iter(src.values()))
         if isinstance(src.get("path"), str):
             return _fix_hint(arg, "$snap." + src["path"].removeprefix("snap."), given, params)
         if isinstance(src.get("param"), str):
-            return f"${arg}" if arg in given else None
+            return f"${arg}" if arg in given else _param_literal(src["param"], params)
         return None
     if isinstance(src, list):
         return None
     if not (isinstance(src, str) and src.startswith("$")):
         return src
     key = src[1:].strip("{}")
+    for pre in ("lit.", "literal.", "const.", "value."):
+        if key.startswith(pre):
+            return _lit(key[len(pre):])
     for pre, to in (("snapshot.", "snap."), ("snap.", "snap."), ("payload.", "payload.")):
         if key.startswith(pre):
             rest = key[len(pre):]
@@ -75,7 +92,7 @@ def _fix_hint(arg: str, src: Any, given: set[str], params: set[str]) -> Any:
         key = key.split(".", 1)[1]
         if arg in given:
             return f"${arg}"
-        return None
+        return _param_literal(key, params)
     if key in FIXED_SOURCES or key in given:
         return f"${key}"
     if key in params and arg in given:
@@ -158,7 +175,7 @@ def build_manifest(mold: Mold, prof: WorldProfile, hints: dict[str, dict[str, An
         man_tools[t.name] = {"access": "read"}
     entities = {k.entity for k in mold.delivery_kinds if k.entity}
     supplied = _rule_args(mold)
-    pnames = {p.name for p in mold.params}
+    pnames = {p.name: (_DATED if getattr(p, "versions", None) else p.value) for p in mold.params}
     for name, e in mold.effects.items():
         cands = writes_by.get(e.role) or []
         if not cands:

@@ -214,3 +214,14 @@ def test_bind_and_cap_shapes_from_models():
     assert _fix_hint("x", ["a"], set(), set()) is None
     assert _cap_path("$snap.order.left") == "order.left" and _cap_path({"path": "o.left"}) == "o.left"
     assert _cap_path("$amount") == "" and _cap_path(None) == ""
+
+
+def test_literal_and_param_bind_sources_and_text_flags():
+    from harness.factory.agents.manifest_gen import _DATED, _fix_hint
+    params = {"channel_name": "#ops", "limit": _DATED}
+    assert _fix_hint("weeks", "$lit.4", set(), params) == 4
+    assert _fix_hint("channel", {"param": "channel_name"}, set(), params) == "#ops"
+    assert _fix_hint("channel", "$param.channel_name", set(), params) == "#ops"
+    assert _fix_hint("x", "$param.limit", set(), params) is None             # dated: never frozen
+    d = coerce_mold_output({"mold": {"replies": {"effect": "r", "sign_off": False}, "rules": [{"id": "a"}]}})
+    assert d["mold"]["replies"]["sign_off"] == ""

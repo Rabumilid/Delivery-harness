@@ -440,6 +440,11 @@ def coerce_mold_output(d: Any) -> Any:
                 m[k] = m[k][0]
             if isinstance(m.get(k), dict):   # null fields -> schema defaults
                 m[k] = {f: v for f, v in m[k].items() if v is not None}
+        for k in ("replies", "handoff"):  # text fields given as false/0 ("no sign-off") -> ""
+            if isinstance(m.get(k), dict):
+                for f, v in list(m[k].items()):
+                    if f != "sort_cites" and isinstance(v, (bool, int, float)):
+                        m[k][f] = "" if v is False or v == 0 else str(v)
         for f in m.get("facts") or []:
             if not isinstance(f, dict):
                 continue
