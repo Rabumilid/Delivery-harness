@@ -256,6 +256,28 @@ def _rule_kinds_from_ids(m: dict[str, Any]) -> None:
             r["kind"] = hit
 
 
+def _actions(items: Any, reply_eff: str, status_eff: str, note_eff: str) -> Any:
+    """{"effect": <reply effect>, "args": {"template": t, ...}} -> {"reply": t, "vars": {...}};
+    {"effect": <status effect>, "args": {"status": v}} -> {"status": v};
+    {"effect": <note effect>, "args": {"template": t}} -> {"note": t}. Other actions stay."""
+    if not isinstance(items, list):
+        return items
+    out = []
+    for a in items:
+        if isinstance(a, dict) and isinstance(a.get("effect"), str) and isinstance(a.get("args"), dict) \
+                and set(a) <= {"effect", "args"}:
+            eff, args = a["effect"], dict(a["args"])
+            if eff in (reply_eff, "reply") and isinstance(args.get("template"), str):
+                t = args.pop("template")
+                a = {"reply": t, **({"vars": args} if args else {})}
+            elif eff in (note_eff, "note") and isinstance(args.get("template"), str) and len(args) == 1:
+                a = {"note": args["template"]}
+            elif eff in (status_eff, "status", "set_status") and set(args) == {"status"}:
+                a = {"status": args["status"]}
+        out.append(a)
+    return out
+
+
 def coerce_mold_output(d: Any) -> Any:
     """In place and idempotent. Returns d."""
     if not isinstance(d, dict):
@@ -281,6 +303,16 @@ def coerce_mold_output(d: Any) -> Any:
                 f["reason"] = f.get("reason") or str(f["default"].get("reason") or "")
                 f["default"] = True
         _rule_kinds_from_ids(m)
+        rep = (m.get("replies") or {}).get("effect") or "reply" if isinstance(m.get("replies"), dict) else "reply"
+        ho = m.get("handoff") if isinstance(m.get("handoff"), dict) else {}
+        st, nt = ho.get("status_effect") or "set_status", ho.get("note_effect") or "note"
+        for r in m.get("rules") or []:
+            if isinstance(r, dict):
+                for key in ("then", "on_unavailable"):
+                    if key in r:
+                        r[key] = _actions(r[key], rep, st, nt)
+        if isinstance(m.get("approvals"), dict) and "on_reject" in m["approvals"]:
+            m["approvals"]["on_reject"] = _actions(m["approvals"]["on_reject"], rep, st, nt)
         ap = m.get("approvals")
         if isinstance(ap, dict) and isinstance(ap.get("on_reject"), list):
             # a bare action word ("note", "handoff") becomes {word: <reason>}; anything else stays

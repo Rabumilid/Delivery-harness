@@ -116,3 +116,7 @@ changelog:
     change: examiner writes checks in batches of 4 rules (max_tokens 3000); Groq HTTP 400 "Failed to generate JSON" counts as a transient failure (next model), not fatal; or-glm-5.3-flash (maker z-ai, not the builder's deepseek) added as the examiner's last model; template checks only after every model failed, logged as examiner.template_checks
     reason: "rehearsal 8: groq gpt-oss-120b returned HTTP 400 Failed to generate JSON (one call for all rules, output cut at max_tokens) and nvidia answered 410 Gone, so no checks were written and the gate passed unverified"
     measured_effect: "pending: rehearsal 9"
+  - at: "2026-12-18"
+    change: or-glm-5.3-flash gets low, hidden reasoning (capability reasoning_required) instead of reasoning disabled
+    reason: "rehearsal 9: glm-5.3-flash answered HTTP 400 'Reasoning is mandatory for this endpoint and cannot be disabled' as the intake fallback (and it is the examiner's last model)"
+    measured_effect: "pending: rehearsal 10"

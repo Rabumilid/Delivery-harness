@@ -368,6 +368,18 @@ async def run_building(svc: Services, ctx: StageCtx) -> StageResult:
     try:
         pack = load_pack(repo.path)
         issues = [i for i in pack.issues(world_tools=C.world_tools(prof)) if not i.startswith("warn:")]
+        missing = [re.match(r"template '(.+)' is used but not defined", i) for i in issues]
+        if any(missing):          # a template nobody wrote: generic safe text, never a failed build
+            needs = template_needs(m)
+            tp = repo.path / "pack" / "templates.yaml"
+            tpl = yaml.safe_load(tp.read_text()) or {}
+            names = {x.group(1) for x in missing if x}
+            tpl.update(fallback_templates({n: needs.get(n) or {"kind": "reply", "vars": None} for n in names},
+                                          m.replies.sign_off))
+            C.write(tp, yaml.safe_dump(tpl, sort_keys=True, allow_unicode=True))
+            events.log("builder.templates_filled", order_id=ctx.order_id, names=sorted(names))
+            pack = load_pack(repo.path)
+            issues = [i for i in pack.issues(world_tools=C.world_tools(prof)) if not i.startswith("warn:")]
     except Exception as e:
         issues = [f"pack does not load: {type(e).__name__}: {str(e)[:300]}"]
     unsupported = [it["id"] for it in plan["items"] if it.get("status") == "unsupported"]

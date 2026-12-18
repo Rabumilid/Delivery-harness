@@ -108,3 +108,13 @@ def test_reply_text_written_as_template_name_is_used_as_is():
     assert not TEMPLATE_NAME.match("Sorry, we will refund {amount}.") and TEMPLATE_NAME.match("defect_offer")
     assert literal_template("Sorry, we will refund {amount}.", need) == "Sorry, we will refund {amount}."
     assert literal_template("Use {unknown} here", need) == "Use {{unknown}} here"
+
+
+def test_effect_style_reply_status_note_become_actions():
+    d = coerce_mold_output({"mold": {"handoff": {"status_effect": "set_state"}, "rules": [{"id": "a", "then": [
+        {"effect": "reply", "args": {"template": "ask_id", "n": {"lit": 1}}},
+        {"effect": "set_state", "args": {"status": "pending"}},
+        {"effect": "note", "args": {"template": "inner"}},
+        {"effect": "book", "args": {"slot": "x"}}]}]}})
+    assert d["mold"]["rules"][0]["then"] == [{"reply": "ask_id", "vars": {"n": {"lit": 1}}}, {"status": "pending"},
+                                             {"note": "inner"}, {"effect": "book", "args": {"slot": "x"}}]

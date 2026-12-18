@@ -129,7 +129,7 @@ models:
     key_env: OPENROUTER_API_KEY
     model: z-ai/glm-5.3-flash
     tiers: []
-    capabilities: {json_mode: true, tool_calling: true, reasoning_effort: false, context_window: 1048576}
+    capabilities: {json_mode: true, tool_calling: true, reasoning_effort: false, reasoning_required: true, context_window: 1048576}
     price_per_mtok: {input: null, output: null}
     rpm: 60
 # Sim Hours sandbox gateway models (SIMHOURS_MODEL_* env) are added automatically at load time.

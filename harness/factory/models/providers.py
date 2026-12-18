@@ -108,8 +108,12 @@ class OpenAICompatProvider:
             body["usage"] = {"include": True}       # response carries the actual cost
             # reasoning models otherwise spend the whole max_tokens thinking and return no answer:
             # thinking is OFF unless the stage asks for medium/high (then bounded and hidden)
-            body["reasoning"] = {"effort": reasoning_effort, "exclude": True} \
-                if reasoning_effort in ("medium", "high") else {"enabled": False}
+            if reasoning_effort in ("medium", "high"):
+                body["reasoning"] = {"effort": reasoning_effort, "exclude": True}
+            elif spec.capabilities.get("reasoning_required"):   # the endpoint refuses thinking off
+                body["reasoning"] = {"effort": "low", "exclude": True}
+            else:
+                body["reasoning"] = {"enabled": False}
             headers.update(openrouter_headers())
         data = await _post(spec.base_url.rstrip("/") + "/chat/completions", headers, body,
                            timeout_s, self.transport)
