@@ -357,6 +357,12 @@ async def test_scripted_pipeline_builds_a_working_pack(env):
     assert [e["args"]["amount_cents"] for e in world.effects_for("vouchers_issue", claim_id="C2")] == [7500]
     j = await k.deliver("schedule.daily_summary", {}, "j1", now=day)
     assert world.effects_for("chat_post_message")
+    # the gate replays the examiner's holdout through the kernel, tags and copies the release
+    from harness.factory import gate
+    g = await gate.run_gate(svc, ctx("gating", art))
+    assert g.outputs["verdict"] == "pass" and g.outputs["pass_rate"] == 1.0, g.note
+    tags = __import__("subprocess").run(["git", "tag"], cwd=repo, capture_output=True, text=True).stdout
+    assert "v1.0.0" in tags and Path(g.outputs["pack_dir"]).name == "1.0.0-0"
 
 
 @pytest.mark.slow

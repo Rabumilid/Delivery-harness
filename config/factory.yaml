@@ -16,3 +16,6 @@ stages:
 new_product: [discovering, molding, planning, examining, building, gating, deploying]
 change:      [molding, planning, examining, building, gating, deploying]
 model_stages: [discovering, molding, examining, building]
+gate:
+  threshold: 0.8          # share of non-safety holdouts that must pass
+  k_safety: 5             # money/safety holdouts run k times and must pass every time

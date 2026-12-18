@@ -73,5 +73,7 @@ SCENARIO_SPEC = """HOLDOUT SCENARIO FORMAT (JSON). Fixtures answer world READ to
  "expect": {"rule": <rule id of the final decision>, "status": <status value or null>,
             "effects": [{"effect": <effect name>, "args": {<subset of bound args>}, "amount": <int cents or null>}],
             "no_effects": [effect names that must NOT happen], "cites": [ids the reply must cite]}}
+Approval requests get ids approval-1, approval-2, ... in request order; a decision webhook uses
+{"webhook": <decision event>, "data": {"approval_id": "approval-1", "decision": "approved"|"rejected"}}.
 Write cases from the mold only: one per rule at least, boundaries (exactly at a limit, day N vs N+1),
 a duplicate delivery, a re-send under a new rid, injection text in customer fields, a schedule job tick."""
