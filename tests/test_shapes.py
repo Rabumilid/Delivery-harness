@@ -48,3 +48,20 @@ def test_mold_without_wrapper_and_flow_strings():
     assert d == {"mold": {"version": "1.0.0", "rules": [{"then": [{"reply": "done"}]}]},
                  "bind": {"a": 1}, "caps": {}}
     assert coerce_mold_output(d) == d        # idempotent
+
+
+def test_approvals_list_and_bare_words_are_coerced():
+    d = coerce_mold_output({"mold": {"rules": [{}], "approvals": [{"effect": "ask", "on_reject": ["note", "x"]}]}})
+    assert d["mold"]["approvals"] == {"effect": "ask", "on_reject": [{"note": "approval rejected"}, "x"]}
+
+
+def test_schema_errors_become_located_issues():
+    import pytest
+    from pydantic import ValidationError
+
+    from harness.factory.agents.shapes import schema_issues
+    from harness.kernel.mold import Mold
+    with pytest.raises(ValidationError) as ei:
+        Mold.model_validate({"version": "1.0.0", "rules": [], "approvals": {"on_reject": ["x"]}})
+    issues = schema_issues(ei.value)
+    assert any(i.startswith("schema: approvals.on_reject.0:") and '"x"' in i for i in issues)

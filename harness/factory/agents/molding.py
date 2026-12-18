@@ -12,8 +12,10 @@ from typing import Any
 
 import yaml
 
+from pydantic import ValidationError
+
 from harness import events
-from harness.factory.agents.shapes import coerce_mold_output
+from harness.factory.agents.shapes import coerce_mold_output, schema_issues
 from harness.factory.agents import common as C
 from harness.factory.agents.common import Services
 from harness.factory.agents.critic import blocking, critique
@@ -82,7 +84,9 @@ def _shape(d: Any) -> None:
     coerce_mold_output(d)
     if not isinstance(d, dict) or not isinstance(d.get("mold"), dict):
         raise ValueError('need {"mold": {...}, "bind": {...}, "caps": {...}}')
-    Mold.model_validate(d["mold"])          # schema errors -> the router escalates
+    if not isinstance(d["mold"].get("rules"), list) or not d["mold"]["rules"]:
+        raise ValueError("mold has no rules")
+    # other schema errors are not fatal here: they go to the repair pass as a precise list
 
 
 def _evaluate(d: dict[str, Any], prof) -> tuple[Mold | None, dict[str, Any], list[str]]:
@@ -91,6 +95,8 @@ def _evaluate(d: dict[str, Any], prof) -> tuple[Mold | None, dict[str, Any], lis
     try:
         m0 = Mold.model_validate(mold_dict)
         man, man_issues = build_manifest(m0, prof, d.get("bind") or {}, d.get("caps") or {})
+    except ValidationError as e:
+        return None, {}, schema_issues(e)
     except Exception as e:
         return None, {}, [f"schema: {type(e).__name__}: {str(e)[:300]}"]
     mold, issues = critique(mold_dict, prof, man, man_issues)
@@ -127,7 +133,8 @@ async def run_molding(svc: Services, ctx: StageCtx) -> StageResult:
             res2 = await C.model_json(svc, ctx, "mold_writer", system, fix, validate=_shape)
             data2 = res2.data
             mold2, man2, issues2 = _evaluate(data2, prof)
-            if len(blocking(issues2)) <= len(blocking(issues)):
+            if (mold is None and mold2 is not None) or \
+                    ((mold2 is not None) == (mold is not None) and len(blocking(issues2)) <= len(blocking(issues))):
                 data, mold, man, issues, model_used = data2, mold2, man2, issues2, res2.model_id
             repaired = True
         except StageFallback as e:

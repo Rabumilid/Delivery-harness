@@ -157,6 +157,19 @@ def _unflow(v: Any) -> Any:
     return v
 
 
+OBJECT_SECTIONS = ("approvals", "handoff", "replies", "change_policy", "client")
+
+
+def schema_issues(err: Any, limit: int = 12) -> list[str]:
+    """Pydantic errors as short, located issues the model can fix one by one."""
+    out = []
+    for e in err.errors()[:limit]:
+        loc = ".".join(str(x) for x in e.get("loc", ()))
+        got = json.dumps(e.get("input"), default=str)[:60]
+        out.append(f"schema: {loc}: {e.get('msg')} (got {got})")
+    return out or [f"schema: {str(err)[:300]}"]
+
+
 def coerce_mold_output(d: Any) -> Any:
     """In place and idempotent. Returns d."""
     if not isinstance(d, dict):
@@ -166,5 +179,13 @@ def coerce_mold_output(d: Any) -> Any:
         d.clear()
         d.update({"mold": inner, "bind": inner.pop("bind", {}) or {}, "caps": inner.pop("caps", {}) or {}})
     if isinstance(d.get("mold"), dict):
-        d["mold"] = _unflow(d["mold"])
+        m = d["mold"] = _unflow(d["mold"])
+        for k in OBJECT_SECTIONS:      # a one-item list where one object is meant
+            if isinstance(m.get(k), list) and len(m[k]) == 1 and isinstance(m[k][0], dict):
+                m[k] = m[k][0]
+        ap = m.get("approvals")
+        if isinstance(ap, dict) and isinstance(ap.get("on_reject"), list):
+            # a bare action word ("note", "handoff") becomes {word: <reason>}; anything else stays
+            ap["on_reject"] = [{x: "approval rejected"} if isinstance(x, str) and x in ("handoff", "note")
+                               else x for x in ap["on_reject"]]
     return d
