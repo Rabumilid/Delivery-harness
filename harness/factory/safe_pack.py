@@ -67,6 +67,7 @@ def safe_pack_files(profile: WorldProfile) -> dict[str, str]:
         "effects": effects,
         "handoff": {"note_effect": "note", "status_effect": "set_status",
                     "status": status_value or "with_person", "note_template": "handoff_note"},
+        "replies": {"effect": "note"},    # the safe pack never replies to the customer
         "rules": [{"id": "safe-handoff", "priority": 1, "kind": "*",
                    "then": [{"handoff": "handled by a person (safe release)"}],
                    "default": True, "reason": "no generated version passed the safety checks"}],
