@@ -118,13 +118,13 @@ async def test_extract_model_merge_and_cache(tmp_path):
 
     async def model(text, schema):
         return {"hazard": True, "fault": "leaking", "wants_voucher": "maybe"}
-    f = await extract(PACK.mold, "It is noisy.", {}, id_pattern=DEFAULT_ID_PATTERN, model=model,
+    f = await extract(PACK.mold, "It makes a noise.", {}, id_pattern=DEFAULT_ID_PATTERN, model=model,
                       store=store, entity_scope="p:C1")
     assert f == {"hazard": True, "fault": "noisy", "wants_voucher": False}   # safety OR; keywords win
 
     async def other(text, schema):
         return {"hazard": False}
-    again = await extract(PACK.mold, "It is noisy.", {}, id_pattern=DEFAULT_ID_PATTERN, model=other,
+    again = await extract(PACK.mold, "It makes a noise.", {}, id_pattern=DEFAULT_ID_PATTERN, model=other,
                           store=store, entity_scope="p:C1")
     assert again == f                                                    # cached: identical facts
 

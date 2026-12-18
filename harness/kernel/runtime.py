@@ -145,15 +145,15 @@ class Kernel:
             elif kind in self._kinds:
                 res = await self._delivery(self._kinds[kind], payload or {}, now, deadline)
             else:
-                self.log("kernel.unknown_kind", product=self.product, kind=kind)
+                self.log("kernel.unknown_kind", product=self.product, item_kind=kind)
                 res = {"status": "rejected",
                        "summary": f"unknown delivery kind {kind}: nothing done, logged for a person"}
         except Exception as e:   # a kernel or pack bug must never crash the door or move money
-            self.log("kernel.error", product=self.product, kind=kind, error=f"{type(e).__name__}: {e}"[:300])
+            self.log("kernel.error", product=self.product, item_kind=kind, error=f"{type(e).__name__}: {e}"[:300])
             res = {"status": "rejected",
                    "summary": f"internal error ({type(e).__name__}); nothing done, logged for a person"}
         res["summary"] = str(res.get("summary", ""))[:2000]
-        self.log("kernel.deliver", product=self.product, kind=kind, status=res["status"],
+        self.log("kernel.deliver", product=self.product, item_kind=kind, status=res["status"],
                  ms=int((self.clock() - t0) * 1000))
         if request_id and res["status"] != "deferred":
             self.store.request_put(self.product, request_id, res)
@@ -196,7 +196,7 @@ class Kernel:
             params = params_at(self.mold, when)
             pv = policy_version(self.mold, when)
             plan = self.engine.decide(kdef.kind, facts, dsnap, params, now, pv)
-            self.log("kernel.decision", product=self.product, entity=entity, kind=kdef.kind,
+            self.log("kernel.decision", product=self.product, entity=entity, item_kind=kdef.kind,
                      rule=plan.rule_id, outcome=plan.outcome, status=plan.status,
                      clauses=plan.clauses, policy=pv,
                      facts={k: v for k, v in facts.items() if isinstance(v, (bool, str))})
@@ -295,7 +295,7 @@ class Kernel:
         if memo:
             self.store.memo_put(self.product, entity, kind=kind, state=state, status="deferred",
                                 summary=error[:300], vtime=now.isoformat())
-        self.log("kernel.deferred", product=self.product, entity=entity, kind=kind, error=error[:300])
+        self.log("kernel.deferred", product=self.product, entity=entity, item_kind=kind, error=error[:300])
         return {"status": "deferred", "summary": f"{error[:200]}; will retry automatically"}
 
     # approvals / webhooks ------------------------------------------------------------------
