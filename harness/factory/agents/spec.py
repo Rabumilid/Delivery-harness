@@ -75,5 +75,10 @@ SCENARIO_SPEC = """HOLDOUT SCENARIO FORMAT (JSON). Fixtures answer world READ to
             "no_effects": [effect names that must NOT happen], "cites": [ids the reply must cite]}}
 Approval requests get ids approval-1, approval-2, ... in request order; a decision webhook uses
 {"webhook": <decision event>, "data": {"approval_id": "approval-1", "decision": "approved"|"rejected"}}.
+Fixture results copy the READ TOOL RESULTS nesting exactly: rule paths "<alias>.<field>" read the
+tool's result stored under the gather alias, so never wrap a result in an extra key.
+Hand-off and ask are rule actions, not effects: expect them via "status" (and no money effects).
+Expected effect args use only the bound tool's real argument names (ids, amounts); reply wording
+is checked through "cites".
 Write cases from the mold only: one per rule at least, boundaries (exactly at a limit, day N vs N+1),
 a duplicate delivery, a re-send under a new rid, injection text in customer fields, a schedule job tick."""

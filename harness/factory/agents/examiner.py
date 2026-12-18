@@ -18,6 +18,7 @@ from harness import events
 from harness.factory.agents import common as C
 from harness.factory.agents.common import Services
 from harness.factory.agents.planner import calc_rules, load_mold
+from harness.factory.agents.shapes import conform_fixtures, normalise_expect, result_skeletons
 from harness.factory.agents.spec import MOLD_SPEC, SCENARIO_SPEC
 from harness.factory.orchestrator import StageCtx, StageResult
 from harness.kernel.mold import Mold
@@ -102,10 +103,15 @@ def scenario_problems(s: Scenario, m: Mold, read_tools: set[str]) -> list[str]:
     return p
 
 
-def parse_scenarios(raw: Any, m: Mold, read_tools: set[str]) -> tuple[list[Scenario], list[dict[str, Any]]]:
+def parse_scenarios(raw: Any, m: Mold, read_tools: set[str], prof: Any = None
+                    ) -> tuple[list[Scenario], list[dict[str, Any]]]:
     good, dropped = [], []
     items = (raw or {}).get("scenarios") if isinstance(raw, dict) else None
     for i, item in enumerate(items or []):
+        normalise_expect(item, set(m.effects), m.handoff.status)
+        if prof is not None and isinstance(item, dict) and isinstance(item.get("fixtures"), dict):
+            if conform_fixtures(item["fixtures"], prof):
+                events.log("examiner.fixture_renested", scenario=str(item.get("id"))[:80])
         try:
             s = Scenario.model_validate(item)
         except ValidationError as e:
@@ -158,7 +164,8 @@ def _user(m: Mold, prof, man: dict[str, Any], only: set[str] | None) -> str:
     parts = ["MOLD:", yaml.safe_dump(slim, sort_keys=False, allow_unicode=True)[:16000],
              "READ ROLES -> TOOLS:", reads, "READ TOOLS:", tools,
              "EFFECT BINDINGS (expected effect args use these tool argument names):", binds,
-             "RECORD FIELDS (entity.path:type):", C.fields_compact(prof, 60)]
+             "READ TOOL RESULTS (a fixture result has exactly this nesting; change values only):",
+             result_skeletons(prof, read_tools)]
     if only is not None:
         parts.append("WRITE SCENARIOS ONLY FOR RULES: " + ", ".join(sorted(only)))
     return "\n".join(parts)
@@ -192,13 +199,13 @@ async def run_examining(svc: Services, ctx: StageCtx) -> StageResult:
     model = provider = maker = None
     if changed:
         def validate(d: Any) -> None:
-            g, _ = parse_scenarios(d, m, read_tools)
+            g, _ = parse_scenarios(d, m, read_tools, prof)
             if not g:
                 raise ValueError("no valid scenario in the output")
         try:
             res = await C.model_json(svc, ctx, "examiner", EXAMINER_SYSTEM, _user(m, prof, man, only),
                                      validate=validate)
-            new, dropped = parse_scenarios(res.data, m, read_tools)
+            new, dropped = parse_scenarios(res.data, m, read_tools, prof)
             model, provider = res.model_id, res.provider
             spec = svc.router(ctx.order.get("run_id") or "", ctx.product_id).registry.models.get(model)
             maker = getattr(spec, "maker", None)

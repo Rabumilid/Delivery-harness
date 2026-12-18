@@ -1,0 +1,50 @@
+"""Generic shape fixes for model outputs: fixture nesting, hand-off expectations, mold coercion."""
+from types import SimpleNamespace as NS
+
+from harness.factory.agents.shapes import (coerce_mold_output, conform_result, normalise_expect,
+                                           result_skeleton)
+
+KNOWN_FLAT = {"id", "delivered_on", "lines[*]", "lines[*].paid", "lines[*].line_id"}
+KNOWN_WRAPPED = {"item.id", "item.created_at", "item.ref", "item_id", "text"}
+
+
+def test_unwraps_an_extra_level():
+    r, ch = conform_result({"order": {"id": "O1", "delivered_on": "2026-01-01",
+                                      "lines": [{"line_id": "L1", "paid": 5}]}}, KNOWN_FLAT)
+    assert ch and r["id"] == "O1" and r["lines"][0]["paid"] == 5
+
+
+def test_unwraps_a_doubled_wrapper_but_keeps_the_real_one():
+    r, ch = conform_result({"item": {"item": {"id": "X", "ref": "O1"}, "item_id": "X"}}, KNOWN_WRAPPED)
+    assert ch and r == {"item": {"id": "X", "ref": "O1"}, "item_id": "X"}
+
+
+def test_wraps_when_the_real_key_is_missing():
+    r, ch = conform_result({"id": "X", "created_at": "t", "ref": "O1"}, KNOWN_WRAPPED)
+    assert ch and r == {"item": {"id": "X", "created_at": "t", "ref": "O1"}}
+
+
+def test_correct_result_is_left_alone():
+    good = {"item": {"id": "X", "ref": "O1"}, "item_id": "X", "text": "hi"}
+    assert conform_result(good, KNOWN_WRAPPED) == (good, False)
+    assert conform_result(None, KNOWN_FLAT) == (None, False)
+
+
+def test_skeleton_follows_real_nesting():
+    prof = NS(schema_map=[NS(tool="t", path=p, type=ty, examples=ex) for p, ty, ex in [
+        ("item.id", "id", ["X1"]), ("item_id", "id", []), ("lines[*]", "collection", []),
+        ("lines[*].paid", "int_cents", [100])]])
+    assert result_skeleton(prof, "t") == {"item": {"id": "X1"}, "item_id": "...", "lines": [{"paid": 100}]}
+
+
+def test_handoff_expectation_becomes_status():
+    item = {"expect": {"effects": [{"effect": "handoff"}, {"effect": "note"}], "no_effects": ["refund", "ask"]}}
+    normalise_expect(item, {"note", "refund", "reply"}, "with_person")
+    assert item["expect"] == {"effects": [{"effect": "note"}], "no_effects": ["refund"], "status": "with_person"}
+
+
+def test_mold_without_wrapper_and_flow_strings():
+    d = coerce_mold_output({"version": "1.0.0", "rules": [{"then": ["{reply: done}"]}], "bind": {"a": 1}})
+    assert d == {"mold": {"version": "1.0.0", "rules": [{"then": [{"reply": "done"}]}]},
+                 "bind": {"a": 1}, "caps": {}}
+    assert coerce_mold_output(d) == d        # idempotent

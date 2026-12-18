@@ -1,0 +1,170 @@
+"""Generic shape helpers for model outputs (no domain words).
+
+- result_skeletons: per read tool, a skeleton of what the tool really returns (from the profile's
+  schema map), so the examiner copies the real nesting instead of guessing it from field names.
+- conform_result: fixes a fixture result that is wrapped one level too deep or too shallow, by
+  choosing the nesting whose leaf paths best match the tool's known paths (ties keep the original).
+- normalise_expect: hand-off / ask are rule actions, not effects; expectations naming them become
+  a status expectation instead of being dropped.
+- coerce_mold_output: accepts a mold returned without its {"mold", "bind", "caps"} wrapper and
+  list items written as flow-mapping strings ("{handoff: 'x'}").
+"""
+from __future__ import annotations
+
+import json
+from typing import Any
+
+import yaml
+
+_PLACEHOLDER = {"int": 0, "int_cents": 0, "float": 0.0, "bool": False, "list": [], "collection": [{}]}
+ACTION_WORDS = {"handoff", "hand_off", "ask", "ask_customer", "status", "money", "person"}
+
+
+def known_paths(prof: Any, tool: str) -> set[str]:
+    return {f.path for f in prof.schema_map if f.tool == tool}
+
+
+def _set(root: dict[str, Any], segs: list[str], val: Any) -> None:
+    node: Any = root
+    for i, seg in enumerate(segs):
+        last = i == len(segs) - 1
+        if seg.endswith("[*]"):
+            k = seg[:-3]
+            lst = node.get(k)
+            if not (isinstance(lst, list) and lst and isinstance(lst[0], dict)):
+                lst = node[k] = [{}]
+            if last:
+                return
+            node = lst[0]
+        elif last:
+            node.setdefault(seg, val)
+        else:
+            nxt = node.get(seg)
+            if not isinstance(nxt, dict):
+                nxt = node[seg] = {}
+            node = nxt
+
+
+def result_skeleton(prof: Any, tool: str) -> dict[str, Any]:
+    root: dict[str, Any] = {}
+    for f in sorted((f for f in prof.schema_map if f.tool == tool), key=lambda f: f.path.count(".")):
+        if f.examples and not isinstance(f.examples[0], (dict, list)):
+            ex = f.examples[0]
+            val = ex[:40] if isinstance(ex, str) else ex
+        else:
+            val = _PLACEHOLDER.get(f.type, "...")
+        _set(root, f.path.split("."), val)
+    return root
+
+
+def result_skeletons(prof: Any, tools: set[str]) -> str:
+    rows = []
+    for t in sorted(tools):
+        sk = result_skeleton(prof, t)
+        if sk:
+            rows.append(f"{t} returns: {json.dumps(sk, separators=(',', ':'))[:900]}")
+    return "\n".join(rows)
+
+
+def leaf_paths(v: Any, pre: str = "") -> set[str]:
+    out: set[str] = set()
+    if isinstance(v, dict):
+        if not v and pre:
+            out.add(pre)
+        for k, x in v.items():
+            out |= leaf_paths(x, f"{pre}.{k}" if pre else str(k))
+    elif isinstance(v, list) and v and all(isinstance(x, dict) for x in v):
+        out.add(f"{pre}[*]")
+        for x in v[:3]:
+            out |= leaf_paths(x, f"{pre}[*]")
+    elif pre:
+        out.add(pre)
+    return out
+
+
+def _score(v: Any, known: set[str]) -> int:
+    return len(leaf_paths(v) & known)
+
+
+def conform_result(result: Any, known: set[str]) -> tuple[Any, bool]:
+    """(result, changed). Only dict results; picks the best of: as is, unwrapped 1-2 levels,
+    wrapped under one known top-level key. Ties keep the original."""
+    if not isinstance(result, dict) or not known:
+        return result, False
+    cands: list[Any] = []
+    cur: Any = result
+    for _ in range(2):
+        if isinstance(cur, dict) and len(cur) == 1 and isinstance(next(iter(cur.values())), dict):
+            cur = next(iter(cur.values()))
+            cands.append(cur)
+    tops = {p.split(".")[0].removesuffix("[*]") for p in known if "." in p}
+    for k in sorted(tops):
+        if k not in result:
+            cands.append({k: result})
+    best, best_s = result, _score(result, known)
+    for c in cands:
+        s = _score(c, known)
+        if s > best_s:
+            best, best_s = c, s
+    return best, best is not result
+
+
+def conform_fixtures(fixtures: dict[str, Any], prof: Any) -> int:
+    """In place; returns how many results were re-nested."""
+    n = 0
+    for tool, rows in (fixtures or {}).items():
+        known = known_paths(prof, tool)
+        for row in rows if isinstance(rows, list) else []:
+            if isinstance(row, dict) and "result" in row:
+                row["result"], changed = conform_result(row["result"], known)
+                n += changed
+    return n
+
+
+def normalise_expect(item: Any, effects: set[str], handoff_status: str) -> None:
+    """In place on a raw scenario dict."""
+    ex = item.get("expect") if isinstance(item, dict) else None
+    if not isinstance(ex, dict) or not isinstance(ex.get("effects"), list):
+        return
+    keep, saw_handoff = [], False
+    for e in ex["effects"]:
+        name = e.get("effect") if isinstance(e, dict) else None
+        if name not in effects and str(name).lower() in ACTION_WORDS:
+            saw_handoff |= str(name).lower() in ("handoff", "hand_off", "person")
+            continue
+        keep.append(e)
+    ex["effects"] = keep
+    if saw_handoff and not ex.get("status"):
+        ex["status"] = handoff_status
+    if isinstance(ex.get("no_effects"), list):
+        ex["no_effects"] = [n for n in ex["no_effects"] if n in effects or str(n).lower() not in ACTION_WORDS]
+
+
+def _unflow(v: Any) -> Any:
+    if isinstance(v, dict):
+        return {k: _unflow(x) for k, x in v.items()}
+    if isinstance(v, list):
+        out = []
+        for x in v:
+            if isinstance(x, str) and x.strip().startswith("{") and x.strip().endswith("}"):
+                try:
+                    p = yaml.safe_load(x)
+                    x = p if isinstance(p, dict) else x
+                except yaml.YAMLError:
+                    pass
+            out.append(_unflow(x))
+        return out
+    return v
+
+
+def coerce_mold_output(d: Any) -> Any:
+    """In place and idempotent. Returns d."""
+    if not isinstance(d, dict):
+        return d
+    if not isinstance(d.get("mold"), dict) and ("rules" in d or "version" in d):
+        inner = dict(d)
+        d.clear()
+        d.update({"mold": inner, "bind": inner.pop("bind", {}) or {}, "caps": inner.pop("caps", {}) or {}})
+    if isinstance(d.get("mold"), dict):
+        d["mold"] = _unflow(d["mold"])
+    return d

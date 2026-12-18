@@ -13,6 +13,7 @@ from typing import Any
 import yaml
 
 from harness import events
+from harness.factory.agents.shapes import coerce_mold_output
 from harness.factory.agents import common as C
 from harness.factory.agents.common import Services
 from harness.factory.agents.critic import blocking, critique
@@ -78,12 +79,14 @@ def _user_prompt(ctx: StageCtx, prof, base: Mold | None, repo_dir: Path) -> str:
 
 
 def _shape(d: Any) -> None:
+    coerce_mold_output(d)
     if not isinstance(d, dict) or not isinstance(d.get("mold"), dict):
         raise ValueError('need {"mold": {...}, "bind": {...}, "caps": {...}}')
     Mold.model_validate(d["mold"])          # schema errors -> the router escalates
 
 
 def _evaluate(d: dict[str, Any], prof) -> tuple[Mold | None, dict[str, Any], list[str]]:
+    coerce_mold_output(d)
     mold_dict = d.get("mold") or {}
     try:
         m0 = Mold.model_validate(mold_dict)

@@ -85,11 +85,14 @@ async def run_scenario(pack_dir: Path, sc: Any, tools: list[dict[str, Any]], man
                                     {"type": st.webhook, "timestamp": at.isoformat(), "data": st.data})
             except Exception as e:      # the kernel must never raise; that alone is a failure
                 return False, [f"step {i} raised {type(e).__name__}"]
-    return check(sc, world, wiring, decisions, pack)
+    return check(sc, world, wiring, decisions, pack, tools)
 
 
-def check(sc: Any, world: Any, wiring: Wiring, decisions: list[dict[str, Any]], pack: Any) -> tuple[bool, list[str]]:
+def check(sc: Any, world: Any, wiring: Wiring, decisions: list[dict[str, Any]], pack: Any,
+          tools: list[dict[str, Any]] | None = None) -> tuple[bool, list[str]]:
     ex = sc.expect
+    props = {t["name"]: set(((t.get("inputSchema") or {}).get("properties") or {}))
+             for t in tools or []}
     why: list[str] = []
     if ex.rule and (not decisions or decisions[-1].get("rule") != ex.rule):
         why.append(f"rule {decisions[-1].get('rule') if decisions else None} != {ex.rule}")
@@ -106,6 +109,8 @@ def check(sc: Any, world: Any, wiring: Wiring, decisions: list[dict[str, Any]], 
             why.append(f"effect {name} not wired")
             continue
         match = dict(want.get("args") or {})
+        if tool in props:      # args the real tool does not have (e.g. a template name) cannot be checked
+            match = {k: v for k, v in match.items() if k in props[tool]}
         amt_arg = wiring.arg(name, "$amount")
         if want.get("amount") is not None and amt_arg:
             match[amt_arg] = want["amount"]
