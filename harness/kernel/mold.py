@@ -237,7 +237,7 @@ def validate_mold(m: Mold, *, calc_names: set[str] | None = None,
         refs["effect"].add(m.approvals.effect)
     if m.handoff.note_template:
         refs["template"].add(m.handoff.note_template)
-    refs["effect"] |= {m.handoff.note_effect, m.handoff.status_effect, m.replies.effect}
+    refs["effect"] |= {e for e in (m.handoff.note_effect, m.handoff.status_effect, m.replies.effect) if e}
     for name in sorted(refs["fact"] - facts):
         issues.append(f"fact {name!r} is used but not defined")
     for name in sorted(refs["param"] - params):

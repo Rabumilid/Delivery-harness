@@ -65,7 +65,7 @@ def safe_pack_files(profile: WorldProfile) -> dict[str, str]:
         "client": {"name": profile.view.title or "client", "note": "safe hand-off pack"},
         "delivery_kinds": delivery_kinds,
         "effects": effects,
-        "handoff": {"note_effect": "note", "status_effect": "set_status",
+        "handoff": {"note_effect": "note", "status_effect": "set_status" if "set_status" in bindings else "",
                     "status": status_value or "with_person", "note_template": "handoff_note"},
         "replies": {"effect": "note"},    # the safe pack never replies to the customer
         "rules": [{"id": "safe-handoff", "priority": 1, "kind": "*",

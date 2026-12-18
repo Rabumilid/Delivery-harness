@@ -131,13 +131,15 @@ async def run_molding(svc: Services, ctx: StageCtx) -> StageResult:
     base: Mold | None = None
     if change:
         mp = repo.path / "mold.yaml"
-        if not mp.exists():
-            return StageResult("failed", note="change order but the product has no mold.yaml")
-        base = Mold.model_validate(yaml.safe_load(mp.read_text()))
-        ctx.artifacts["base_mold_version"] = base.version
+        if mp.exists():
+            base = Mold.model_validate(yaml.safe_load(mp.read_text()))
+            ctx.artifacts["base_mold_version"] = base.version
+        else:     # the first build never produced a mold: write a full mold that includes the change
+            events.log("molding.change_without_mold", order_id=ctx.order_id)
+            change = False
     system = MOLD_SYSTEM + (CHANGE_RULES if change else "")
     user = _user_prompt(ctx, prof, base, repo.path)
-    if change:
+    if ctx.order.get("kind") == "change":
         user = f"CHANGE REQUEST: {C.clip(ctx.order.get('request_text') or '', 3000)}\n" + user
     report: dict[str, Any] = {}
     if not change:                                 # new product: two sections (frame, rules)

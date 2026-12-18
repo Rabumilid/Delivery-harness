@@ -339,7 +339,8 @@ class Engine:
                 out.effects.append(self._eff(self.mold.handoff.note_effect, params={
                     "body": self.render(ctx, a["note"], local, sign=False)}))
             elif "status" in a:
-                out.effects.append(self._status(a["status"]))
+                if self.mold.handoff.status_effect:          # "" = the world has no status tool we can use
+                    out.effects.append(self._status(a["status"]))
                 out.status = a["status"]
             elif "money" in a:
                 res = ctx.calc(a["calc"])
@@ -396,8 +397,10 @@ class Engine:
             note = _FMT.vformat(self.templates[h.note_template], (), {"reason": reason}).strip()
         else:
             note = f"Handed to a person: {reason}. No money moved."
-        return Plan("handled", h.status, [self._eff(h.note_effect, params={"body": note}),
-                                          self._status(h.status)],
+        effs = [self._eff(h.note_effect, params={"body": note})]
+        if h.status_effect:
+            effs.append(self._status(h.status))
+        return Plan("handled", h.status, effs,
                     self._cites(cites), f"{h.status}: {reason}", policy_version=version,
                     rule_id=rule_id)
 

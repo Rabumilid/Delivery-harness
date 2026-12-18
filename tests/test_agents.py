@@ -70,7 +70,7 @@ def scripted_mold() -> dict:
                      {"id": "ken", "role": "finance-lead", "owns": ["limits", "approvals"]}]
     m["effects"]["note"]["role"] = "action.add"                     # roles as the classifier names them
     m["effects"]["voucher"]["role"] = "money.issue"
-    m["effects"]["request_approval"]["role"] = "money.ask"
+    m["effects"]["request_approval"]["role"] = "approval.request"
     m["delivery_kinds"][0]["gather"][1]["role"] = "lookup.devices_device"
     m["schedule_jobs"][0].update({"templates": ["daily_summary"], "effect": "post_summary"})
     return {"mold": m, "bind": {"book_visit": {"device_id": "$snap.device.device_id"},

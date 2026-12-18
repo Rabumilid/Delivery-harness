@@ -118,3 +118,12 @@ def test_effect_style_reply_status_note_become_actions():
         {"effect": "book", "args": {"slot": "x"}}]}]}})
     assert d["mold"]["rules"][0]["then"] == [{"reply": "ask_id", "vars": {"n": {"lit": 1}}}, {"status": "pending"},
                                              {"note": "inner"}, {"effect": "book", "args": {"slot": "x"}}]
+
+
+def test_delivery_kind_fields_given_as_operands_are_coerced():
+    from harness.factory.agents.shapes import coerce_mold_output
+    d = coerce_mold_output({"mold": {"rules": [], "delivery_kinds": [
+        {"kind": "a.b", "time": {"now": True}, "text": "ticket.text"},
+        {"kind": "c.d", "time": {"path": "x.created_at"}}]}})
+    k = d["mold"]["delivery_kinds"]
+    assert k[0]["time"] == "" and k[0]["text"] == ["ticket.text"] and k[1]["time"] == "x.created_at"

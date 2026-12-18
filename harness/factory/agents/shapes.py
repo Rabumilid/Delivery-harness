@@ -303,6 +303,14 @@ def coerce_mold_output(d: Any) -> Any:
             if isinstance(f.get("default"), dict):          # {"value", "reason"} -> flag + reason
                 f["reason"] = f.get("reason") or str(f["default"].get("reason") or "")
                 f["default"] = True
+        for k in m.get("delivery_kinds") or []:            # text fields given as operands / lists
+            if not isinstance(k, dict):
+                continue
+            for f in ("time", "entity", "entity_key"):
+                if f in k and not isinstance(k[f], str):
+                    k[f] = k[f]["path"] if isinstance(k[f], dict) and isinstance(k[f].get("path"), str) else ""
+            if isinstance(k.get("text"), str):
+                k["text"] = [k["text"]]
         _rule_kinds_from_ids(m)
         rep = (m.get("replies") or {}).get("effect") or "reply" if isinstance(m.get("replies"), dict) else "reply"
         ho = m.get("handoff") if isinstance(m.get("handoff"), dict) else {}
