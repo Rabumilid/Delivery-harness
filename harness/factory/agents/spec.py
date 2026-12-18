@@ -31,6 +31,8 @@ errors: {read_retry_seconds: 30, max_retries: 3}
 change_policy: {applies_by: entity_created_at|delivery_time}
 open_questions: [text]
 OPERANDS: {fact: f} {path: alias.field} {param: p} {var: v} {calc: c, key?: k} {days_between: [<op>, "now" or <op>]}
+  ({calc: c} names a calc YOU declare in calcs; days_between / len / any / all / not are written directly,
+   e.g. {"days_between": [{"path": "x.date"}, "now"]}, {"any": [{"fact": "a"}, {"fact": "b"}]})
   {len: <op>} {lit: value}
 CONDITIONS: {all: [..]} {any: [..]} {not: c} or {<operand>, <op>: <operand or literal>} with op in
   eq ne lt lte gt gte in not_in missing present   e.g. {var: age_days, gt: {param: window_days}}

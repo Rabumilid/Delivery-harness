@@ -170,6 +170,77 @@ def schema_issues(err: Any, limit: int = 12) -> list[str]:
     return out or [f"schema: {str(err)[:300]}"]
 
 
+OPERATORS = ("days_between", "len", "lit", "any", "all", "not")
+
+
+def _operator_calls(v: Any) -> Any:
+    """{"calc": "<built-in operator>", "args": X} -> {"<operator>": X} (models confuse the two)."""
+    if isinstance(v, list):
+        return [_operator_calls(x) for x in v]
+    if not isinstance(v, dict):
+        return v
+    v = {k: _operator_calls(x) for k, x in v.items()}
+    op = v.get("calc")
+    if isinstance(op, str) and op in OPERATORS and set(v) <= {"calc", "args", "inputs"}:
+        args = v.get("args", v.get("inputs"))
+        if op in ("not", "len", "lit") and isinstance(args, list) and len(args) == 1:
+            args = args[0]
+        return {op: args}
+    return v
+
+
+def fix_near_names(m: dict[str, Any]) -> list[str]:
+    """In place on a mold dict: a fact referenced but not defined, with exactly one defined fact
+    name very close to it (a typo), is renamed everywhere. Returns warn: notes."""
+    import difflib
+    defined = [f.get("name") for f in m.get("facts") or [] if isinstance(f, dict) and f.get("name")]
+    used: set[str] = set()
+
+    def walk(v: Any) -> None:
+        if isinstance(v, dict):
+            if isinstance(v.get("fact"), str):
+                used.add(v["fact"])
+            for x in v.values():
+                walk(x)
+        elif isinstance(v, list):
+            for x in v:
+                walk(x)
+    walk({k: m.get(k) for k in ("rules", "derive", "approvals")})
+    notes: list[str] = []
+    derived = set(m.get("derive") or {}) if isinstance(m.get("derive"), dict) else set()
+    as_var = (used - set(defined)) & derived
+    if as_var:                       # {"fact": <derived name>} -> {"var": <derived name>}
+        def fix(v: Any) -> Any:
+            if isinstance(v, dict):
+                if set(v) == {"fact"} and v["fact"] in as_var:
+                    return {"var": v["fact"]}
+                return {k: fix(x) for k, x in v.items()}
+            return [fix(x) for x in v] if isinstance(v, list) else v
+        for k in ("rules", "derive", "approvals"):
+            if k in m:
+                m[k] = fix(m[k])
+        notes += [f"warn: {n!r} is derived; referenced as var, not fact" for n in sorted(as_var)]
+        used -= as_var
+    ren = {}
+    for name in sorted(used - set(defined)):
+        close = difflib.get_close_matches(name, defined, n=2, cutoff=0.8)
+        if len(close) == 1:
+            ren[name] = close[0]
+    if not ren:
+        return notes
+
+    def rename(v: Any) -> Any:
+        if isinstance(v, dict):
+            return {ren.get(k, k) if isinstance(k, str) else k: rename(x) for k, x in v.items()}
+        if isinstance(v, list):
+            return [rename(x) for x in v]
+        return ren.get(v, v) if isinstance(v, str) else v
+    for k in list(m):
+        if k != "facts":
+            m[k] = rename(m[k])
+    return notes + [f"warn: renamed fact {a!r} -> {b!r} (typo)" for a, b in ren.items()]
+
+
 def coerce_mold_output(d: Any) -> Any:
     """In place and idempotent. Returns d."""
     if not isinstance(d, dict):
@@ -179,10 +250,19 @@ def coerce_mold_output(d: Any) -> Any:
         d.clear()
         d.update({"mold": inner, "bind": inner.pop("bind", {}) or {}, "caps": inner.pop("caps", {}) or {}})
     if isinstance(d.get("mold"), dict):
-        m = d["mold"] = _unflow(d["mold"])
+        m = d["mold"] = _operator_calls(_unflow(d["mold"]))
         for k in OBJECT_SECTIONS:      # a one-item list where one object is meant
             if isinstance(m.get(k), list) and len(m[k]) == 1 and isinstance(m[k][0], dict):
                 m[k] = m[k][0]
+        for f in m.get("facts") or []:
+            if not isinstance(f, dict):
+                continue
+            kw = f.get("keywords")
+            if isinstance(kw, list) and kw and all(isinstance(x, list) for x in kw):   # [[...]] -> [...]
+                f["keywords"] = [str(w) for x in kw for w in x]
+            if isinstance(f.get("default"), dict):          # {"value", "reason"} -> flag + reason
+                f["reason"] = f.get("reason") or str(f["default"].get("reason") or "")
+                f["default"] = True
         ap = m.get("approvals")
         if isinstance(ap, dict) and isinstance(ap.get("on_reject"), list):
             # a bare action word ("note", "handoff") becomes {word: <reason>}; anything else stays

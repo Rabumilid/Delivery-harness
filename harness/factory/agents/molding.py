@@ -15,7 +15,7 @@ import yaml
 from pydantic import ValidationError
 
 from harness import events
-from harness.factory.agents.shapes import coerce_mold_output, schema_issues
+from harness.factory.agents.shapes import coerce_mold_output, fix_near_names, schema_issues
 from harness.factory.agents import common as C
 from harness.factory.agents.common import Services
 from harness.factory.agents.critic import blocking, critique
@@ -91,6 +91,7 @@ def _shape(d: Any) -> None:
 
 def _evaluate(d: dict[str, Any], prof) -> tuple[Mold | None, dict[str, Any], list[str]]:
     coerce_mold_output(d)
+    notes = fix_near_names(d["mold"]) if isinstance(d.get("mold"), dict) else []
     mold_dict = d.get("mold") or {}
     try:
         m0 = Mold.model_validate(mold_dict)
@@ -100,7 +101,10 @@ def _evaluate(d: dict[str, Any], prof) -> tuple[Mold | None, dict[str, Any], lis
     except Exception as e:
         return None, {}, [f"schema: {type(e).__name__}: {str(e)[:300]}"]
     mold, issues = critique(mold_dict, prof, man, man_issues)
-    return mold, man, issues
+    return mold, man, notes + issues
+
+
+REPAIR_PASSES = 2
 
 
 async def run_molding(svc: Services, ctx: StageCtx) -> StageResult:
@@ -125,20 +129,22 @@ async def run_molding(svc: Services, ctx: StageCtx) -> StageResult:
         return StageResult("failed", note=f"mold writer unavailable: {e.reason}")
     data, model_used = res.data, res.model_id
     mold, man, issues = _evaluate(data, prof)
-    repaired = False
-    if blocking(issues):                       # one repair pass with the critic's list
+    repaired = 0
+    while blocking(issues) and repaired < REPAIR_PASSES:   # repair passes with the critic's list
+        repaired += 1
         fix = (user + "\nYOUR PREVIOUS OUTPUT:\n" + json.dumps(data)[:20000] +
-               "\nCRITIC ISSUES (fix all, keep everything else):\n- " + "\n- ".join(blocking(issues)[:40]))
+               "\nCRITIC ISSUES (fix all, keep everything else; a fact you use must be defined in facts):\n- "
+               + "\n- ".join(blocking(issues)[:40]))
         try:
             res2 = await C.model_json(svc, ctx, "mold_writer", system, fix, validate=_shape)
-            data2 = res2.data
-            mold2, man2, issues2 = _evaluate(data2, prof)
-            if (mold is None and mold2 is not None) or \
-                    ((mold2 is not None) == (mold is not None) and len(blocking(issues2)) <= len(blocking(issues))):
-                data, mold, man, issues, model_used = data2, mold2, man2, issues2, res2.model_id
-            repaired = True
         except StageFallback as e:
             events.log("molding.repair_unavailable", order_id=ctx.order_id, reason=e.reason)
+            break
+        data2 = res2.data
+        mold2, man2, issues2 = _evaluate(data2, prof)
+        if (mold is None and mold2 is not None) or \
+                ((mold2 is not None) == (mold is not None) and len(blocking(issues2)) <= len(blocking(issues))):
+            data, mold, man, issues, model_used = data2, mold2, man2, issues2, res2.model_id
     C.write_json(repo.path / "requirements" / "critic.json",
                  {"issues": issues, "repaired": repaired, "model": model_used})
     if mold is None or blocking(issues):

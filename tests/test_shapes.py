@@ -65,3 +65,27 @@ def test_schema_errors_become_located_issues():
         Mold.model_validate({"version": "1.0.0", "rules": [], "approvals": {"on_reject": ["x"]}})
     issues = schema_issues(ei.value)
     assert any(i.startswith("schema: approvals.on_reject.0:") and '"x"' in i for i in issues)
+
+
+def test_operators_written_as_calcs_are_rewritten():
+    d = coerce_mold_output({"mold": {"rules": [{}], "derive": {
+        "days": {"calc": "days_between", "args": [{"path": "o.at"}, "now"]},
+        "flag": {"calc": "any", "args": [{"fact": "a"}, {"fact": "b"}]},
+        "own": {"calc": "my_calc"}}}})
+    assert d["mold"]["derive"] == {"days": {"days_between": [{"path": "o.at"}, "now"]},
+                                   "flag": {"any": [{"fact": "a"}, {"fact": "b"}]}, "own": {"calc": "my_calc"}}
+
+
+def test_fact_shapes_are_coerced():
+    d = coerce_mold_output({"mold": {"rules": [{}], "facts": [
+        {"name": "a", "keywords": [["x", "y"]], "default": {"value": False, "reason": "assumed"}}]}})
+    assert d["mold"]["facts"][0] == {"name": "a", "keywords": ["x", "y"], "default": True, "reason": "assumed"}
+
+
+def test_fact_refs_fixed_typos_and_derived_names():
+    from harness.factory.agents.shapes import fix_near_names
+    m = {"facts": [{"name": "defective"}, {"name": "gift_order"}], "derive": {"why": {"lit": 1}},
+         "rules": [{"when": {"all": [{"fact": "defectve"}, {"fact": "why"}, {"fact": "unknown_thing"}]}}]}
+    notes = fix_near_names(m)
+    assert m["rules"][0]["when"]["all"] == [{"fact": "defective"}, {"var": "why"}, {"fact": "unknown_thing"}]
+    assert len(notes) == 2           # the unknown fact stays for the critic and the repair pass
