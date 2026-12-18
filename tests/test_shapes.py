@@ -89,3 +89,14 @@ def test_fact_refs_fixed_typos_and_derived_names():
     notes = fix_near_names(m)
     assert m["rules"][0]["when"]["all"] == [{"fact": "defective"}, {"var": "why"}, {"fact": "unknown_thing"}]
     assert len(notes) == 2           # the unknown fact stays for the critic and the repair pass
+
+
+def test_rule_kind_from_id_and_nulls_dropped():
+    d = coerce_mold_output({"mold": {
+        "delivery_kinds": [{"kind": "item.created"}], "webhooks": [{"type": "item.settled"}],
+        "handoff": {"status": "x", "note_template": None},
+        "rules": [{"id": "item.created.1", "kind": "*"}, {"id": "item.settled_ok"},
+                  {"id": "global_safety", "kind": "*"}, {"id": "item.created.2", "kind": "other"}]}})
+    m = d["mold"]
+    assert [r.get("kind") for r in m["rules"]] == ["item.created", "item.settled", "*", "other"]
+    assert m["handoff"] == {"status": "x"}

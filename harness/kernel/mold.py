@@ -267,7 +267,9 @@ def validate_mold(m: Mold, *, calc_names: set[str] | None = None,
         for i, r in enumerate(rules):
             if r.when is None and not r.continue_ and i < len(rules) - 1:
                 later = ", ".join(x.id for x in rules[i + 1:])
-                issues.append(f"kind {k.kind!r}: rules after {r.id} are unreachable ({later})")
+                hint = ("; rules with kind '*' run for EVERY kind: give each rule its own kind"
+                        if any(x.kind == "*" for x in rules[i + 1:]) else "")
+                issues.append(f"kind {k.kind!r}: rules after {r.id} are unreachable ({later}){hint}")
                 break
         if rules[-1].when is not None:
             issues.append(f"warn: kind {k.kind!r}: no catch-all rule; unmatched items get the "

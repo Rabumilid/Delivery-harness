@@ -22,7 +22,8 @@ approvals: ONE object (not a list), omit when nothing needs approval:
    decision_event, on_reject: [<action objects>, e.g. {"handoff": "approval rejected"}]}
 handoff: {note_effect, status_effect, status: <status value>, note_template}
 replies: {effect, sign_off, style}
-rules: [{id, priority (lower first), kind: "*" or [kinds], when: <condition> (omit = always), then: [<actions>],
+rules: [{id, priority (lower first), kind: <the kind or webhook type it handles> or [kinds] ("*" only for a
+  rule that must run for every kind, e.g. a global safety hand-off), when: <condition> (omit = always), then: [<actions>],
   cite: [ids], summary: "short text with {vars}", source}]   # first match wins; last rule per kind = catch-all
 schedule_jobs: [{name, kind: schedule.<name>, handler: <fn name>, period: day|week|run, templates: [names],
   effect: <effect name>, content: "what the output must contain", source}]

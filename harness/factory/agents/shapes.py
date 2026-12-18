@@ -241,6 +241,21 @@ def fix_near_names(m: dict[str, Any]) -> list[str]:
     return notes + [f"warn: renamed fact {a!r} -> {b!r} (typo)" for a, b in ren.items()]
 
 
+def _rule_kinds_from_ids(m: dict[str, Any]) -> None:
+    """A rule with kind "*" (or none) whose id starts with a known kind ("<kind>.<n>", "<kind>_x")
+    was meant for that kind: "*" would also run it for every other kind and webhook."""
+    known = [k.get("kind") for k in m.get("delivery_kinds") or [] if isinstance(k, dict)]
+    known += [w.get("type") for w in m.get("webhooks") or [] if isinstance(w, dict)]
+    known += [j.get("kind") for j in m.get("schedule_jobs") or [] if isinstance(j, dict)]
+    known = sorted({k for k in known if isinstance(k, str) and k}, key=len, reverse=True)
+    for r in m.get("rules") or []:
+        if not isinstance(r, dict) or r.get("kind", "*") != "*" or not isinstance(r.get("id"), str):
+            continue
+        hit = next((k for k in known if r["id"].startswith(k) and r["id"][len(k):len(k) + 1] in (".", "_", "-")), None)
+        if hit:
+            r["kind"] = hit
+
+
 def coerce_mold_output(d: Any) -> Any:
     """In place and idempotent. Returns d."""
     if not isinstance(d, dict):
@@ -254,6 +269,8 @@ def coerce_mold_output(d: Any) -> Any:
         for k in OBJECT_SECTIONS:      # a one-item list where one object is meant
             if isinstance(m.get(k), list) and len(m[k]) == 1 and isinstance(m[k][0], dict):
                 m[k] = m[k][0]
+            if isinstance(m.get(k), dict):   # null fields -> schema defaults
+                m[k] = {f: v for f, v in m[k].items() if v is not None}
         for f in m.get("facts") or []:
             if not isinstance(f, dict):
                 continue
@@ -263,6 +280,7 @@ def coerce_mold_output(d: Any) -> Any:
             if isinstance(f.get("default"), dict):          # {"value", "reason"} -> flag + reason
                 f["reason"] = f.get("reason") or str(f["default"].get("reason") or "")
                 f["default"] = True
+        _rule_kinds_from_ids(m)
         ap = m.get("approvals")
         if isinstance(ap, dict) and isinstance(ap.get("on_reject"), list):
             # a bare action word ("note", "handoff") becomes {word: <reason>}; anything else stays
