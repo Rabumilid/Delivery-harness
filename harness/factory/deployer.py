@@ -11,7 +11,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Awaitable, Callable
 
-from harness import config, events, router, versions
+import asyncio
+import time
+
+from harness import config, events, router, store, versions
 
 ReleaseCall = Callable[[dict[str, Any], str, dict[str, Any]], Awaitable[Any]]
 
@@ -48,6 +51,48 @@ async def world_release(order: dict[str, Any], tool: str, args: dict[str, Any]) 
         return await c.call(tool, args, deadline_s=60)
 
 
+AUTO_RELEASE_FRACTION = float(os.environ.get("HOLD_AUTO_FRACTION", "0.6"))
+
+
+def _build_deadline(order: dict[str, Any]) -> float:
+    from harness.factory import db
+    row = db.query_one("SELECT build_deadline FROM factory_orders WHERE order_id=?", (order["order_id"],))
+    if row and row["build_deadline"]:
+        return float(row["build_deadline"])
+    return time.time() + 600.0                   # unknown: hold at most 6 minutes (60% of 10)
+
+
+async def hold_for_review(order: dict[str, Any], version: str, *, sleep: Callable[[float], Awaitable[Any]] = asyncio.sleep,
+                          clock: Callable[[], float] = time.time) -> str:
+    """HOLD_RELEASE=1, new product only: the version is already live behind the router; wait for
+    var/release-<order_id>.go (scripts/release.sh) before mark_build_complete, or auto-release at
+    AUTO_RELEASE_FRACTION of the time left until the build deadline. Returns "go" | "auto" | "off"."""
+    if os.environ.get("HOLD_RELEASE") != "1" or order.get("kind") == "change":
+        return "off"
+    oid = order["order_id"]
+    go = config.VAR_DIR / f"release-{oid}.go"
+    start, deadline = clock(), _build_deadline(order)
+    auto_at = start + AUTO_RELEASE_FRACTION * max(0.0, deadline - start)
+    iso = lambda t: time.strftime("%H:%M:%S UTC", time.gmtime(t))   # noqa: E731
+    events.log("release_hold", order_id=oid, version=version, go_file=str(go), level="WARNING",
+               build_deadline=iso(deadline), auto_release_at=iso(auto_at), manual=f"scripts/release.sh {oid}")
+    store.update_order(oid, stage="review_hold", note=f"version {version} ready; waiting for {go.name}; "
+                                                      f"auto-release at {iso(auto_at)}")
+    last = 0.0
+    while not go.exists():
+        now = clock()
+        if now >= auto_at:
+            events.log("release_auto", order_id=oid, level="WARNING",
+                       reason=f"{int(AUTO_RELEASE_FRACTION * 100)}% of the remaining build time used")
+            return "auto"
+        if now - last >= 30:
+            last = now
+            events.log("release_countdown", order_id=oid, auto_release_in_s=int(auto_at - now))
+        await sleep(1)
+    events.log("release_go", order_id=oid)
+    return "go"
+
+
 async def deploy(order: dict[str, Any], pack_dir: Path, version: str, *, repo_url: str = "",
                  commit_sha: str = "", notes: str = "", release_call: ReleaseCall | None = None,
                  start: Callable[..., Awaitable[int]] | None = None,
@@ -64,6 +109,8 @@ async def deploy(order: dict[str, Any], pack_dir: Path, version: str, *, repo_ur
         events.log("release", action="switch_only", order_id=order["order_id"], version=version)
         return dep
     call = release_call or world_release
+    if release_call is None:
+        await hold_for_review(order, version)
     if order.get("kind") == "change":
         args = {"order_id": order["order_id"], "version": version, "commit_sha": rel["commit_sha"]}
         if "endpoints" in rel:
