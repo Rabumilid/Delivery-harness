@@ -98,7 +98,7 @@ def test_rule_kind_from_id_and_nulls_dropped():
         "rules": [{"id": "item.created.1", "kind": "*"}, {"id": "item.settled_ok"},
                   {"id": "global_safety", "kind": "*"}, {"id": "item.created.2", "kind": "other"}]}})
     m = d["mold"]
-    assert [r.get("kind") for r in m["rules"]] == ["item.created", "item.settled", "*", "other"]
+    assert [r.get("kind") for r in m["rules"]] == ["item.created", "*", "other"]   # record-only webhook rule never runs
     assert m["handoff"] == {"status": "x"}
 
 
@@ -191,3 +191,26 @@ def test_model_bind_sources_are_mapped_to_kernel_sources():
     assert _fix_hint("x", "${entity}", given, params) == "$entity"
     assert _fix_hint("x", "$unknown", given, params) is None
     assert _fix_hint("x", "#packing", given, params) == "#packing"          # literals stay
+
+
+def test_rules_for_jobs_and_kernel_webhooks_are_dropped():
+    d = coerce_mold_output({"mold": {
+        "delivery_kinds": [{"kind": "ticket.created"}],
+        "schedule_jobs": [{"name": "report", "kind": "schedule.report", "handler": "report"}],
+        "webhooks": [{"type": "approval.decided", "handler": "approval_decided"}],
+        "rules": [{"id": "a", "kind": "ticket.created", "then": []},
+                  {"id": "j", "kind": "schedule.report", "summary": "post counts",
+                   "then": [{"effect": "post", "args": {}}]},
+                  {"id": "w", "kind": "approval.decided", "then": []}]}})
+    m = d["mold"]
+    assert [r["id"] for r in m["rules"]] == ["a"]
+    assert m["schedule_jobs"][0]["effect"] == "post" and "post counts" in m["schedule_jobs"][0]["content"]
+
+
+def test_bind_and_cap_shapes_from_models():
+    from harness.factory.agents.manifest_gen import _cap_path, _fix_hint
+    assert _fix_hint("channel", {"literal": "#ops"}, set(), set()) == "#ops"
+    assert _fix_hint("id", {"path": "snap.sub.id"}, set(), set()) == "$snap.sub.id"
+    assert _fix_hint("x", ["a"], set(), set()) is None
+    assert _cap_path("$snap.order.left") == "order.left" and _cap_path({"path": "o.left"}) == "o.left"
+    assert _cap_path("$amount") == "" and _cap_path(None) == ""

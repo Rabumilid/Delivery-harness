@@ -330,8 +330,34 @@ def _kinds_to_jobs_and_webhooks(m: dict[str, Any]) -> None:
         keep.append(k)
     if "delivery_kinds" in m:
         m["delivery_kinds"] = keep
+    rules = _drop_rules_for_jobs_and_hooks(m, rules)
     if "rules" in m:
         m["rules"] = rules
+
+
+def _drop_rules_for_jobs_and_hooks(m: dict[str, Any], rules: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Rules only run for delivery kinds: a rule for a schedule job (code the builder writes) or for a
+    webhook the kernel handles itself never runs. Its text is kept as the job's content; it is dropped."""
+    jobs = {j.get("kind"): j for j in m.get("schedule_jobs") or [] if isinstance(j, dict)}
+    hooks = {w.get("type") for w in m.get("webhooks") or []
+             if isinstance(w, dict) and not str(w.get("handler") or "").startswith("deliver:")}
+    dkinds = {k.get("kind") for k in m.get("delivery_kinds") or [] if isinstance(k, dict)}
+    out = []
+    for r in rules:
+        ks = _rkinds(r)
+        dead = bool(ks) and all(k in jobs or (k in hooks and k not in dkinds) for k in ks)
+        if not dead:
+            out.append(r)
+            continue
+        for k in ks:
+            j = jobs.get(k)
+            if j is not None:
+                note = str(r.get("summary") or json.dumps(r.get("then"))[:200])
+                j["content"] = (str(j.get("content") or "") + "; " + note).strip("; ")[:600]
+                if not j.get("effect"):
+                    j["effect"] = next((a.get("effect") for a in r.get("then") or []
+                                        if isinstance(a, dict) and isinstance(a.get("effect"), str)), "")
+    return out
 
 
 def _names_in(v: Any, key: str) -> set[str]:

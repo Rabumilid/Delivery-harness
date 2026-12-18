@@ -37,6 +37,18 @@ MOLD_SYSTEM = (
     "sources are $entity $line $idem $now $snap.<alias>.<field> $payload.<field> or a literal; "
     '"caps": {money effect: snapshot path holding the most it may move, {line} = line id}.')
 
+def _keep_answer(root: Path, section: str, data: Any) -> None:
+    """Each raw mold-writer answer is kept in the product repo (requirements/mold_answers/) so a
+    failed mold can be diagnosed without another paid call."""
+    try:
+        d = Path(root) / "requirements" / "mold_answers"
+        d.mkdir(parents=True, exist_ok=True)
+        n = len(list(d.glob(f"{section}-*.json"))) + 1
+        (d / f"{section}-{n}.json").write_text(json.dumps(data, indent=1, ensure_ascii=False, default=str))
+    except Exception:                                   # diagnosis only: never fails the stage
+        pass
+
+
 CHANGE_RULES = (
     "\nCHANGE ORDER: return the FULL updated mold. Bump version minor (1.0.0 -> 1.1.0). Keep rule ids "
     "stable; add new ids for new rules. A changed number becomes a dated param version "
@@ -149,6 +161,7 @@ async def run_molding(svc: Services, ctx: StageCtx) -> StageResult:
             res = await C.model_json(svc, ctx, "mold_writer", MOLD_SYSTEM + extra, text,
                                      validate=_frame_shape if "FRAME only" in extra else _rules_shape)
             used.append(res.model_id)
+            _keep_answer(repo.path, "frame" if "FRAME only" in extra else "rules", res.data)
             return res.data
         try:
             data, mold, man, issues, report = await write_sectioned(
@@ -166,6 +179,7 @@ async def run_molding(svc: Services, ctx: StageCtx) -> StageResult:
     except StageFallback as e:
         return StageResult("failed", note=f"mold writer unavailable: {e.reason}")
     data, model_used = res.data, res.model_id
+    _keep_answer(repo.path, "change" if change else "mold", data)
     mold, man, issues = _evaluate(data, prof)
     repaired = 0
     while blocking(issues) and repaired < REPAIR_PASSES:   # repair passes with the critic's list

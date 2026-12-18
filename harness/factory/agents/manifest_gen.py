@@ -54,6 +54,16 @@ def _rule_args(mold: Mold) -> dict[str, set[str]]:
 def _fix_hint(arg: str, src: Any, given: set[str], params: set[str]) -> Any:
     """A model-written source the kernel cannot read ($param.x, $snapshot.x, ${x}) is mapped to one it
     can, or dropped (None) so the default sources apply."""
+    if isinstance(src, dict):                     # {"literal": v} / {"path": p} / {"param": x}
+        if len(src) == 1 and next(iter(src)) in ("literal", "value", "const", "constant"):
+            return next(iter(src.values()))
+        if isinstance(src.get("path"), str):
+            return _fix_hint(arg, "$snap." + src["path"].removeprefix("snap."), given, params)
+        if isinstance(src.get("param"), str):
+            return f"${arg}" if arg in given else None
+        return None
+    if isinstance(src, list):
+        return None
     if not (isinstance(src, str) and src.startswith("$")):
         return src
     key = src[1:].strip("{}")
@@ -71,6 +81,27 @@ def _fix_hint(arg: str, src: Any, given: set[str], params: set[str]) -> Any:
     if key in params and arg in given:
         return f"${arg}"
     return None
+
+
+def _cap_path(v: Any) -> str:
+    """caps.<effect> as a plain snapshot path ("$snap.x.y", {"path": "x.y"} -> "x.y")."""
+    if isinstance(v, dict):
+        v = v.get("path") or v.get("cap") or ""
+    if not isinstance(v, str):
+        return ""
+    v = v.strip()
+    for pre in ("$snap.", "$snapshot.", "snap.", "snapshot."):
+        if v.startswith(pre):
+            return v[len(pre):]
+    return "" if v.startswith("$") else v
+
+
+def _schema_literal(t: ToolProfile, arg: str) -> Any:
+    """A required argument the tool schema pins down (one enum value or a default)."""
+    spec = ((t.input_schema or {}).get("properties") or {}).get(arg) or {}
+    if isinstance(spec.get("enum"), list) and len(spec["enum"]) == 1:
+        return spec["enum"][0]
+    return spec.get("default")
 
 
 def _auto(arg: str, t: ToolProfile, role: str, money: bool, entities: set[str],
@@ -147,6 +178,8 @@ def build_manifest(mold: Mold, prof: WorldProfile, hints: dict[str, dict[str, An
             src = _auto(a, t, e.role, money, entities, alias_entity, fields, approval)
             if src is None and a in given:
                 src = f"${a}"
+            if src is None and a in required:
+                src = _schema_literal(t, a)
             if src is not None:
                 args[a] = src
             elif a in required:
@@ -154,7 +187,7 @@ def build_manifest(mold: Mold, prof: WorldProfile, hints: dict[str, dict[str, An
                               f"give bind.{name}.{a} (a $source or a literal)")
         b: dict[str, Any] = {"tool": t.name, "args": args}
         if money:
-            cap = (caps or {}).get(name)
+            cap = _cap_path((caps or {}).get(name))
             if cap:
                 b["cap"] = cap
             else:
