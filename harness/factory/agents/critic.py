@@ -72,7 +72,48 @@ def critique(mold_dict: Any, prof: WorldProfile, man: dict[str, Any],
     for r in mold.rules:
         if not r.cite:
             issues.append(f"warn: rule {r.id} cites nothing")
+    issues += _fact_issues(mold)
     return mold, issues
+
+
+def _refs(v: Any, key: str) -> set[str]:
+    out: set[str] = set()
+    if isinstance(v, dict):
+        for k, x in v.items():
+            if k == key and isinstance(x, str):
+                out.add(x)
+            else:
+                out |= _refs(x, key)
+    elif isinstance(v, list):
+        for x in v:
+            out |= _refs(x, key)
+    return out
+
+
+def _fact_issues(mold: Mold) -> list[str]:
+    """Facts come only from customer text; rules that change things must tell requests apart."""
+    out: list[str] = []
+    for f in mold.facts:
+        kw = f.keywords
+        words = [w for ws in (kw.values() if isinstance(kw, dict) else [kw]) for w in (ws or [])]
+        if f.type in ("enum", "bool") and not words:
+            out.append(f"fact {f.name!r} has no keywords: a fact is read only from the customer's text by "
+                       f"keywords; a value from a record (type, status, plan, decision) is {{path: alias.field}}")
+    for k in mold.delivery_kinds:
+        if not k.text:
+            continue
+        acting = [r for r in mold.rules if (r.kind == k.kind or (isinstance(r.kind, list) and k.kind in r.kind))
+                  and any(isinstance(a, dict) and ("effect" in a or "money" in a) for a in r.then)]
+        blind = [r.id for r in acting if not (_refs(r.when, "fact") | _vars_facts(mold, r.when))]
+        if len(blind) >= 2:
+            out.append(f"kind {k.kind}: rules {', '.join(blind)} change things but read no fact from the "
+                       f"customer's text, so they cannot tell requests apart; add an enum fact (e.g. intent) "
+                       f"with keywords for each request type and put it in each of these rules' when")
+    return out
+
+
+def _vars_facts(mold: Mold, cond: Any) -> set[str]:
+    return {f for v in _refs(cond, "var") for f in _refs(mold.derive.get(v), "fact")}
 
 
 def blocking(issues: list[str]) -> list[str]:

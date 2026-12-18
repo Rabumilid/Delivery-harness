@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 import yaml
@@ -279,6 +280,109 @@ def _actions(items: Any, reply_eff: str, status_eff: str, note_eff: str) -> Any:
     return out
 
 
+_QID = re.compile(r"^[a-z][a-z0-9_-]*\.(s\d+|close|[a-z_]+\.\d+)$")     # interview question ids
+
+
+def _rkinds(r: dict[str, Any]) -> list[str]:
+    k = r.get("kind")
+    return [k] if isinstance(k, str) else [str(x) for x in k] if isinstance(k, list) else []
+
+
+def _kinds_to_jobs_and_webhooks(m: dict[str, Any]) -> None:
+    """A schedule kind written as a delivery kind becomes a schedule job (its rules are dropped: a job
+    is code the builder writes); an approval/webhook event written as a delivery kind is left to the
+    kernel's approval handling (its rules are dropped, the webhook is declared)."""
+    hooks = {w.get("type") for w in m.get("webhooks") or [] if isinstance(w, dict)}
+    ap = m.get("approvals") if isinstance(m.get("approvals"), dict) else None
+    rules = [r for r in m.get("rules") or [] if isinstance(r, dict)]
+    keep: list[Any] = []
+    for k in m.get("delivery_kinds") or []:
+        name = str(k.get("kind") or "") if isinstance(k, dict) else ""
+        mine = [r for r in rules if _rkinds(r) == [name]]
+        if name.startswith("schedule."):
+            jobs = m.setdefault("schedule_jobs", [])
+            if not any(isinstance(j, dict) and j.get("kind") == name for j in jobs):
+                eff = next((a.get("effect") for r in mine for a in r.get("then") or []
+                            if isinstance(a, dict) and isinstance(a.get("effect"), str)), "")
+                gather = []
+                for g in k.get("gather") or []:
+                    if isinstance(g, dict):
+                        g = dict(g, args={a: ("$today" if v in ("$now", "now", "$today") and "date" in a else v)
+                                          for a, v in (g.get("args") or {}).items()})
+                        gather.append(g)
+                short = name.split(".", 1)[1]
+                jobs.append({"name": short, "kind": name, "handler": short,
+                             "period": "week" if "week" in short else "day", "gather": gather, "effect": eff,
+                             "content": "; ".join(str(r.get("summary") or json.dumps(r.get("then"))[:200])
+                                                  for r in mine)[:600],
+                             "source": "converted from a delivery kind"})
+            rules = [r for r in rules if r not in mine]
+            continue
+        approvalish = "approv" in name and ("decid" in name or "decision" in name)
+        if name and (name in hooks or (ap is not None and ap.get("decision_event") == name) or approvalish):
+            rules = [r for r in rules if r not in mine]
+            if name not in hooks:
+                m.setdefault("webhooks", []).append(
+                    {"type": name, "handler": "approval_decided" if "approv" in name else "record_only"})
+            if ap is not None and not ap.get("decision_event") and "approv" in name:
+                ap["decision_event"] = name
+            continue
+        keep.append(k)
+    if "delivery_kinds" in m:
+        m["delivery_kinds"] = keep
+    if "rules" in m:
+        m["rules"] = rules
+
+
+def _names_in(v: Any, key: str) -> set[str]:
+    out: set[str] = set()
+    if isinstance(v, dict):
+        for k, x in v.items():
+            if k == key and isinstance(x, str):
+                out.add(x)
+            else:
+                out |= _names_in(x, key)
+    elif isinstance(v, list):
+        for x in v:
+            out |= _names_in(x, key)
+    return out
+
+
+def _money_and_cites(m: dict[str, Any]) -> None:
+    has_approvals = isinstance(m.get("approvals"), dict) and bool(m["approvals"].get("param"))
+    for r in m.get("rules") or []:
+        if not isinstance(r, dict):
+            continue
+        for a in r.get("then") or []:
+            if isinstance(a, dict) and isinstance(a.get("money"), dict):     # {"money": {effect, calc}}
+                inner = a.pop("money")
+                a["money"] = inner.get("effect") or inner.get("name") or ""
+                a.setdefault("calc", inner.get("calc"))
+                if "approval" in inner:
+                    a.setdefault("approval", inner["approval"])
+            if isinstance(a, dict) and "money" in a and "approval" not in a and has_approvals:
+                a["approval"] = True                     # safer: the approval limit applies
+        if isinstance(r.get("cite"), list):
+            r["cite"] = [c for c in r["cite"] if not _QID.match(str(c))]
+    if isinstance(m.get("approvals"), dict) and isinstance(m["approvals"].get("cite"), list):
+        m["approvals"]["cite"] = [c for c in m["approvals"]["cite"] if not _QID.match(str(c))]
+
+
+def _drop_unused_keywordless_facts(m: dict[str, Any]) -> None:
+    used = _names_in(m.get("rules"), "fact") | _names_in(m.get("derive"), "fact") | \
+        _names_in(m.get("calcs"), "fact")
+    out = []
+    for f in m.get("facts") or []:
+        kw = f.get("keywords") if isinstance(f, dict) else None
+        words = [w for ws in (kw.values() if isinstance(kw, dict) else [kw]) for w in (ws or [])] \
+            if kw else []
+        if isinstance(f, dict) and f.get("type") in ("enum", "bool") and not words and f.get("name") not in used:
+            continue
+        out.append(f)
+    if "facts" in m:
+        m["facts"] = out
+
+
 def coerce_mold_output(d: Any) -> Any:
     """In place and idempotent. Returns d."""
     if not isinstance(d, dict):
@@ -312,6 +416,9 @@ def coerce_mold_output(d: Any) -> Any:
             if isinstance(k.get("text"), str):
                 k["text"] = [k["text"]]
         _rule_kinds_from_ids(m)
+        _kinds_to_jobs_and_webhooks(m)
+        _money_and_cites(m)
+        _drop_unused_keywordless_facts(m)
         rep = (m.get("replies") or {}).get("effect") or "reply" if isinstance(m.get("replies"), dict) else "reply"
         ho = m.get("handoff") if isinstance(m.get("handoff"), dict) else {}
         st, nt = ho.get("status_effect") or "set_status", ho.get("note_effect") or "note"

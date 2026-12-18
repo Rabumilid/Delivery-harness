@@ -30,12 +30,18 @@ ADDABLE = ("facts", "params")            # lists the rules section may extend (b
 FRAME_TASK = (
     "\nTHIS CALL: write the FRAME only: every mold key EXCEPT rules and calcs (those come in the next "
     'call). Output {"mold": {...frame...}, "bind": {...}, "caps": {...}}. Define every fact, param, '
-    "derived value, effect, webhook and schedule job the rules will need.")
+    "derived value, effect, webhook and schedule job the rules will need. Facts come only from the "
+    "customer's text (keywords for every value; include an intent enum when requests differ); schedule "
+    "work goes in schedule_jobs, not delivery_kinds; approval decisions are handled by approvals + "
+    "webhooks, not by a delivery kind.")
 RULES_TASK = (
     "\nTHIS CALL: write the RULES and CALCS only, against the FRAME below (fixed: do not repeat it). "
     'Output {"rules": [...], "calcs": [...], "facts": [only NEW facts], "params": [only NEW params], '
     '"derive": {only NEW derived values}}. Every kind in the frame needs rules ending in a catch-all; '
-    "use only names defined in the frame or added here.")
+    "use only names defined in the frame or added here. When a kind's customer text can ask for "
+    "different things, define (or reuse) an enum fact such as intent with keywords for each request type "
+    "plus an 'other' value, and put {fact: intent, eq: <type>} in the when of every rule that changes "
+    "something. A value read from a record (customer type, status, plan) is {path: alias.field}, never a fact.")
 
 
 def _section(d: Any, keys: tuple[str, ...]) -> dict[str, Any]:
@@ -55,8 +61,14 @@ def merge(frame: dict[str, Any], rules: dict[str, Any]) -> dict[str, Any]:
     m["rules"] = list(rules.get("rules") or [])
     m["calcs"] = list(rules.get("calcs") or [])
     for k in ADDABLE:
-        have = {x.get("name") for x in m.get(k) or [] if isinstance(x, dict)}
-        m[k] = list(m.get(k) or []) + [x for x in rules.get(k) or [] if isinstance(x, dict) and x.get("name") not in have]
+        new = {x.get("name"): x for x in rules.get(k) or [] if isinstance(x, dict) and x.get("name")}
+        kept = []
+        for x in m.get(k) or []:      # a frame fact without keywords may be redefined by the rules call
+            if isinstance(x, dict) and k == "facts" and x.get("name") in new and not x.get("keywords"):
+                continue
+            kept.append(x)
+        have = {x.get("name") for x in kept if isinstance(x, dict)}
+        m[k] = kept + [x for n, x in new.items() if n not in have]
     if isinstance(rules.get("derive"), dict):
         m["derive"] = {**(m.get("derive") or {}), **{k: v for k, v in rules["derive"].items() if k not in (m.get("derive") or {})}}
     return out

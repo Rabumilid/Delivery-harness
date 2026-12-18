@@ -12,7 +12,9 @@ delivery_kinds: [{kind, entity, entity_key: payload.<id field>, time: <snapshot 
   text: [<snapshot paths holding customer free text>],
   gather: [{role: <read role from TOOLS>, args: {<tool arg name>: <payload.x | alias.field>}, as: <alias>, optional: bool}]}]
 facts: [{name, type: enum|bool|id|ids, values: [..enum..], keywords: {value: [phrases]} or [phrases] for bool,
-  safety: bool, source}]            # read from customer text only; never amounts
+  safety: bool, source}]            # read from customer text only (keywords for every value); never amounts;
+  # several request types in one kind -> an enum fact "intent" (values per request type + "other") that
+  # every acting rule checks; record values (customer type, status, plan) are {path: ...}, NOT facts
 params: [{name, value, comparison?: strictly_above|at_or_above, source}]
   # dated change: {name, value, versions: [{value, effective_from: YYYY-MM-DD, source}], source}
 derive: {var: <operand>}            # named values computed from operands
@@ -26,6 +28,7 @@ replies: {effect, sign_off, style}
 rules: [{id, priority (lower first), kind: <the kind or webhook type it handles> or [kinds] ("*" only for a
   rule that must run for every kind, e.g. a global safety hand-off), when: <condition> (omit = always), then: [<actions>],
   cite: [ids], summary: "short text with {vars}", source}]   # first match wins; last rule per kind = catch-all
+  # cite = the client's own rule or policy ids as the client writes them; never interview question ids (those go in source)
 schedule_jobs: [{name, kind: schedule.<name>, handler: <fn name>, period: day|week|run, templates: [names],
   effect: <effect name>, content: "what the output must contain", source}]
 webhooks: [{type, handler: approval_decided|record_only}]

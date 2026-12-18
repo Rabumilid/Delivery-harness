@@ -13,7 +13,7 @@ from __future__ import annotations
 import asyncio
 import time
 from dataclasses import asdict
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
 
 from harness import events
@@ -367,6 +367,8 @@ class Kernel:
         tz = _tz(getattr(self.mold, "timezone", "") or "")
         lnow = now.astimezone(tz) if tz is not None and now.tzinfo is not None else now   # client's day / week
         pk = period_key(per, lnow, payload)
+        payload = {"today": lnow.date().isoformat(), "tomorrow": (lnow + timedelta(days=1)).date().isoformat(),
+                   "now": lnow.isoformat(), **(payload or {})}
         entity = f"{name}:{pk}"
         kind = jdef.get("kind") or f"schedule.{name}"
         async with self._lock(entity):

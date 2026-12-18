@@ -17,9 +17,18 @@ class ReadFailed(Exception):
     pass
 
 
+DATE_ARGS = ("$today", "$tomorrow", "$now")      # jobs: the client's date / time (set by the kernel)
+
+
 def _arg_value(src: Any, snap: dict[str, Any]) -> Any:
     if isinstance(src, dict) and "lit" in src:
         return src["lit"]
+    if isinstance(src, dict) and isinstance(src.get("path"), str):
+        src = src["path"]
+    if isinstance(src, str) and src in DATE_ARGS:
+        return (snap.get("payload") or {}).get(src[1:])
+    if isinstance(src, str) and src.startswith("snap."):
+        src = src[5:]
     if isinstance(src, str) and "." in src and src.split(".", 1)[0] in snap:
         return get_path(snap, src)
     return src

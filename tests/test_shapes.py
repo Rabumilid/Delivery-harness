@@ -127,3 +127,45 @@ def test_delivery_kind_fields_given_as_operands_are_coerced():
         {"kind": "c.d", "time": {"path": "x.created_at"}}]}})
     k = d["mold"]["delivery_kinds"]
     assert k[0]["time"] == "" and k[0]["text"] == ["ticket.text"] and k[1]["time"] == "x.created_at"
+
+
+def test_schedule_and_approval_kinds_become_jobs_and_webhooks():
+    from harness.factory.agents.shapes import coerce_mold_output
+    d = coerce_mold_output({"mold": {
+        "approvals": {"effect": "ask", "param": "limit"},
+        "delivery_kinds": [{"kind": "ticket.created"},
+                           {"kind": "schedule.daily_report", "gather": [
+                               {"role": "search.box", "args": {"ship_date": "$now"}, "as": "boxes"}]},
+                           {"kind": "approval.decided"}],
+        "facts": [{"name": "decision", "type": "enum", "values": ["approved"]},
+                  {"name": "intent", "type": "enum", "keywords": {"skip": ["skip"]}}],
+        "rules": [{"id": "a", "kind": "ticket.created", "when": {"fact": "intent", "eq": "skip"},
+                   "then": [{"money": {"effect": "credit", "calc": "c"}}], "cite": ["maya.s0", "P2", "dev.x.0"]},
+                  {"id": "b", "kind": "schedule.daily_report", "summary": "post the report",
+                   "then": [{"effect": "post", "args": {}}]},
+                  {"id": "c", "kind": "approval.decided", "when": {"fact": "decision", "eq": "approved"}, "then": []}]}})
+    m = d["mold"]
+    assert [k["kind"] for k in m["delivery_kinds"]] == ["ticket.created"]
+    job = m["schedule_jobs"][0]
+    assert job["kind"] == "schedule.daily_report" and job["handler"] == "daily_report" and job["effect"] == "post"
+    assert job["gather"][0]["args"] == {"ship_date": "$today"}
+    assert m["webhooks"] == [{"type": "approval.decided", "handler": "approval_decided"}]
+    assert m["approvals"]["decision_event"] == "approval.decided"
+    assert [r["id"] for r in m["rules"]] == ["a"]
+    a = m["rules"][0]["then"][0]
+    assert a == {"money": "credit", "calc": "c", "approval": True} and m["rules"][0]["cite"] == ["P2"]
+    assert [f["name"] for f in m["facts"]] == ["intent"]           # unused fact without keywords dropped
+
+
+def test_critic_flags_keywordless_facts_and_rules_that_cannot_tell_requests_apart():
+    from harness.factory.agents.critic import _fact_issues
+    from harness.kernel.mold import Mold
+    m = Mold.model_validate({
+        "delivery_kinds": [{"kind": "t.c", "text": ["t.text"]}],
+        "facts": [{"name": "ctype", "type": "enum", "values": ["a", "b"]}],
+        "rules": [{"id": "x", "kind": "t.c", "then": [{"effect": "skip"}]},
+                  {"id": "y", "kind": "t.c", "when": {"path": "s.status", "eq": "active"}, "then": [{"effect": "pause"}]},
+                  {"id": "z", "kind": "t.c", "then": [{"handoff": "other"}]}]})
+    issues = _fact_issues(m)
+    assert any("ctype" in i and "no keywords" in i for i in issues)
+    assert any("rules x, y change things" in i for i in issues)
