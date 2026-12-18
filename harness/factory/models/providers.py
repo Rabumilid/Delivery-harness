@@ -100,13 +100,18 @@ class OpenAICompatProvider:
         headers = {"Authorization": f"Bearer {spec.api_key}"}
         if spec.provider == "openrouter":
             body["usage"] = {"include": True}       # response carries the actual cost
+            # reasoning models otherwise spend the whole max_tokens thinking and return no answer
+            body["reasoning"] = {"effort": reasoning_effort or "low", "exclude": True}
             headers.update(openrouter_headers())
         data = await _post(spec.base_url.rstrip("/") + "/chat/completions", headers, body,
                            timeout_s, self.transport)
         try:
             text = data["choices"][0]["message"]["content"] or ""
+            finish = data["choices"][0].get("finish_reason")
         except (KeyError, IndexError, TypeError):
             raise ProviderError("fatal", "no choices[0].message.content in response") from None
+        if not text.strip() and finish == "length":
+            raise ProviderError("truncated", f"empty answer: max_tokens {max_tokens} used up (reasoning?)")
         u = data.get("usage") or {}
         cost = u.get("cost")
         return Reply(text, int(u.get("prompt_tokens") or 0), int(u.get("completion_tokens") or 0),

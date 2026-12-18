@@ -74,6 +74,8 @@ models:
     tpm: 8000
     rpd: 1000
   groq-fast:
+    enabled: false
+    disabled_reason: "HTTP 404: llama-3.1-8b-instant not available to this key (rehearsal 2026-12-18)"
     provider: groq
     api: openai
     base_url_env: GROQ_BASE_URL

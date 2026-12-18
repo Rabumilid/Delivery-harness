@@ -298,7 +298,8 @@ def test_real_config_files_parse(monkeypatch):
     reg = load_registry()
     assert "grok-4.7" in reg.disabled and "grok-4.7" not in reg.models
     assert {"gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-4-hydrogen", "groq-examiner",
-            "groq-fast", "nvidia-llama"} <= set(reg.models)
+            "nvidia-llama"} <= set(reg.models)
+    assert "groq-fast" in reg.disabled                          # HTTP 404 in rehearsal 1
     assert reg.models["gemini-4-hydrogen"].tiers == []          # escalation target only
     pol = load_routing()
     assert pol.stage("examiner").exclude_builder_providers
@@ -313,7 +314,7 @@ def test_real_config_files_parse(monkeypatch):
     assert shortlist["or-glm-5.3-flash"].maker == "z-ai"
     assert reg.models["groq-examiner"].maker == "openai"
     assert reg.models["gemini-3.8-flash"].maker == "google"
-    assert reg.models["groq-fast"].maker == "meta-llama"
+    assert load_registry(include={"groq-fast"}).models["groq-fast"].maker == "meta-llama"
     assert all(s.reasoning_effort == "low" for s in pol.stages.values())
     assert all(s.reason for s in pol.stages.values())
     assert pol.stage("extraction").timeout_s == 8

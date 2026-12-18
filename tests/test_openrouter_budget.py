@@ -350,3 +350,29 @@ async def test_reconcile_failure_never_raises(env, monkeypatch):
     r, _ = make()
     st = await openrouter.reconcile(r, transport=httpx.MockTransport(lambda q: httpx.Response(500)))
     assert st["remote_week_usd"] is None and _events(tmp, "openrouter.reconcile_failed")
+
+
+async def test_openrouter_caps_reasoning_and_empty_truncated_answer_fails_over(monkeypatch):
+    monkeypatch.setenv("OR_BASE", "http://or.test/api/v1")
+    monkeypatch.setenv("OR_KEY", "k")
+    seen = []
+
+    def h(req):
+        seen.append(json.loads(req.content))
+        return httpx.Response(200, json={"choices": [{"message": {"content": ""}, "finish_reason": "length"}],
+                                         "usage": {"prompt_tokens": 10, "completion_tokens": 50}})
+    p = OpenAICompatProvider(httpx.MockTransport(h))
+    orm = ModelSpec(id="o", provider="openrouter", model="deepseek/deepseek-v4-flash", api="openai",
+                    tiers=[], base_url_env="OR_BASE", key_env="OR_KEY")
+    with pytest.raises(ProviderError) as e:
+        await p.complete(orm, MSG, json_mode=True, timeout_s=5, max_tokens=50, stage="s", reasoning_effort="low")
+    assert e.value.kind == "truncated"
+    assert seen[0]["reasoning"] == {"effort": "low", "exclude": True}
+
+
+def test_parse_json_tolerates_prose_and_trailing_commas():
+    from harness.factory.models.router import _parse_json
+    assert _parse_json('Sure: {"a": [1, 2,], "b": {"c": 1,},} done') == {"a": [1, 2], "b": {"c": 1}}
+    assert _parse_json('```json\n{"x": 1}\n```') == {"x": 1}
+    with pytest.raises(ValueError):
+        _parse_json("no json here")

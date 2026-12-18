@@ -148,11 +148,18 @@ class Breaker:
 
 
 def _parse_json(text: str) -> Any:
+    """JSON, tolerating a code fence, prose around one object, and trailing commas."""
     t = text.strip()
     m = re.fullmatch(r"```(?:json)?\s*(.*?)\s*```", t, re.S)
     if m:
         t = m.group(1)
-    return json.loads(t)
+    try:
+        return json.loads(t)
+    except ValueError:
+        i, j = t.find("{"), t.rfind("}")
+        if i < 0 or j <= i:
+            raise
+        return json.loads(re.sub(r",\s*([}\]])", r"\1", t[i:j + 1]))
 
 
 class ModelRouter:
@@ -578,7 +585,8 @@ class ModelRouter:
                     if validate:
                         validate(data)
                 except Exception as e:  # invalid output -> escalate
-                    reason = f"invalid output: {type(e).__name__}: {str(e)[:200]}"
+                    reason = (f"invalid output: {type(e).__name__}: {str(e)[:200]} | "
+                              f"{len(reply.text)} chars, starts {reply.text[:60]!r}")
                     self._log_call(stage=stage, m=m, outcome="invalid", latency=lat,
                                    tin=reply.tokens_in, tout=reply.tokens_out, cost=cost, est=est,
                                    escalated_from=prev_model if escalations else None,
