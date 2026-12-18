@@ -66,22 +66,41 @@ class CallResult:
 
 
 class TokenBucket:
-    def __init__(self, rpm: int, clock: Callable[[], float]):
+    """Requests-per-minute bucket, plus an optional tokens-per-minute bucket (free-tier quotas)."""
+
+    def __init__(self, rpm: int, clock: Callable[[], float], tpm: int | None = None):
         self.rate = max(rpm, 1) / 60.0
         self.capacity = max(1.0, rpm / 4)
         self.tokens = self.capacity
+        self.tpm = tpm
+        self.t_rate = (tpm or 0) / 60.0
+        self.t_cap = float(tpm or 0)
+        self.t_avail = self.t_cap
         self.clock = clock
         self.t = clock()
 
-    def wait_time(self) -> float:
+    def _refill(self) -> None:
         now = self.clock()
-        self.tokens = min(self.capacity, self.tokens + (now - self.t) * self.rate)
+        dt = now - self.t
+        self.tokens = min(self.capacity, self.tokens + dt * self.rate)
+        if self.tpm:
+            self.t_avail = min(self.t_cap, self.t_avail + dt * self.t_rate)
         self.t = now
-        return 0.0 if self.tokens >= 1 else (1 - self.tokens) / self.rate
 
-    def take(self) -> None:
-        self.wait_time()
+    def wait_time(self, est_tokens: int = 0) -> float:
+        self._refill()
+        w = 0.0 if self.tokens >= 1 else (1 - self.tokens) / self.rate
+        if self.tpm:
+            need = min(est_tokens, self.t_cap)
+            if self.t_avail < need:
+                w = max(w, (need - self.t_avail) / self.t_rate)
+        return w
+
+    def take(self, est_tokens: int = 0) -> None:
+        self._refill()
         self.tokens -= 1
+        if self.tpm:
+            self.t_avail -= min(est_tokens, self.t_cap)
 
 
 class Breaker:
@@ -185,12 +204,25 @@ class ModelRouter:
                            (self.run_id,))
         return float(row["s"]) if row else 0.0
 
+    def spent_tokens(self) -> int:
+        if not self.run_id:
+            return 0
+        row = db.query_one("SELECT COALESCE(SUM(tokens_in),0)+COALESCE(SUM(tokens_out),0) AS s"
+                           " FROM model_calls WHERE run_id=?", (self.run_id,))
+        return int(row["s"]) if row else 0
+
     def budget_level(self) -> str:
+        """Spend fraction = the larger of cost/budget_usd and tokens/budget_tokens."""
         if self.routing.kill_switch_file.exists():
             return "stopped"
-        if self.routing.budget_usd <= 0:
+        fracs = []
+        if self.routing.budget_usd > 0:
+            fracs.append(self.spent_usd() / self.routing.budget_usd)
+        if self.routing.budget_tokens > 0:
+            fracs.append(self.spent_tokens() / self.routing.budget_tokens)
+        if not fracs:
             return "stopped"
-        frac = self.spent_usd() / self.routing.budget_usd
+        frac = max(fracs)
         if frac >= 1.0:
             return "stopped"
         if frac >= self.routing.critical_only_from:
@@ -198,6 +230,12 @@ class ModelRouter:
         if frac >= self.routing.fast_tier_from:
             return "fast_noncritical"
         return "normal"
+
+    def _calls_today(self, m: ModelSpec) -> int:
+        row = db.query_one("SELECT COUNT(*) AS n FROM model_calls WHERE model=? AND ts>=? AND"
+                           " cache_hit=0 AND outcome NOT IN ('skipped')",
+                           (m.id, time.time() - 86400))
+        return int(row["n"]) if row else 0
 
     def _log_call(self, *, stage: str, m: ModelSpec | None, outcome: str, latency: float = 0.0,
                   tin: int = 0, tout: int = 0, cost: float = 0.0, est: bool = False,
@@ -253,7 +291,20 @@ class ModelRouter:
                     out.append(m)
         return out
 
+    def _filter(self, stage: str, models: list[ModelSpec]) -> list[ModelSpec]:
+        pol = self.routing.stage(stage)
+        banned = set(pol.never_providers)
+        if stage == EXAMINER or pol.exclude_builder_providers:
+            banned |= self._reserved(BUILDER)
+            bp = self.builder_primary_provider()
+            if bp:
+                banned.add(bp)
+        elif stage == BUILDER:
+            banned |= self._reserved(EXAMINER)
+        return [m for m in models if m.provider not in banned]
+
     def chain(self, stage: str) -> list[ModelSpec]:
+        """Failover chain after budget level and exclusions; raises StageFallback if empty."""
         pol = self.routing.stage(stage)
         level = self.budget_level()
         critical = stage in self.routing.critical_stages
@@ -267,19 +318,17 @@ class ModelRouter:
         selectors = pol.chain
         if level == "fast_noncritical" and not critical:
             selectors = ["tier:fast"]
-        models = self._expand(selectors)
-        if stage == EXAMINER or pol.exclude_builder_providers:
-            banned = self._reserved(BUILDER)
-            bp = self.builder_primary_provider()
-            if bp:
-                banned.add(bp)
-            models = [m for m in models if m.provider not in banned]
-        elif stage == BUILDER:
-            banned = self._reserved(EXAMINER)
-            models = [m for m in models if m.provider not in banned]
+        models = self._filter(stage, self._expand(selectors))
         if not models:
             raise StageFallback(stage, "no eligible model", safe_fallback=pol.safe_fallback)
         return models
+
+    def escalation_chain(self, stage: str) -> list[ModelSpec]:
+        """Models tried first on invalid output (not on provider errors)."""
+        pol = self.routing.stage(stage)
+        if self.budget_level() != "normal" and stage not in self.routing.critical_stages:
+            return []
+        return self._filter(stage, self._expand(pol.escalate))
 
     def _cache_key(self, stage: str, m: ModelSpec | None, messages: list, json_mode: bool,
                    cache_key: tuple | None) -> str:
@@ -304,9 +353,10 @@ class ModelRouter:
         return self._breakers[m.id]
 
     def _bucket(self, m: ModelSpec) -> TokenBucket:
-        if m.provider not in self._buckets:
-            self._buckets[m.provider] = TokenBucket(m.rpm, self.clock)
-        return self._buckets[m.provider]
+        """Free-tier quotas are per model (one bucket per registry model)."""
+        if m.id not in self._buckets:
+            self._buckets[m.id] = TokenBucket(m.rpm, self.clock, m.tpm)
+        return self._buckets[m.id]
 
     def _breaker_event(self, m: ModelSpec, change: str | None, stage: str) -> None:
         if change == "open":
@@ -329,27 +379,47 @@ class ModelRouter:
     # ---------------------------------------------------------------- call
     async def call(self, stage: str, messages: list[dict[str, str]], *, json_mode: bool = True,
                    validate: Callable[[Any], None] | None = None, cache_key: tuple | None = None,
-                   stage_run_id: str | None = None, max_tokens: int = 4096,
+                   stage_run_id: str | None = None, max_tokens: int | None = None,
                    escalate_from: str | None = None, escalate_reason: str = "") -> CallResult:
+        """Failover walks `chain`; an invalid output (or escalate_from) takes the next model from
+        `escalate` first, then the rest of the chain. At most max_escalations per call."""
         pol = self.routing.stage(stage)
+        max_tokens = max_tokens or pol.max_tokens
         chain = self.chain(stage)
+        esc_queue = [m for m in self.escalation_chain(stage) if m not in chain]
         escalations: list[dict] = []
         attempts: list[dict] = []
-        start = 0
+        tried: set[str] = set()
+        want_escalation = False
         if escalate_from:
-            ids = [m.id for m in chain]
-            start = ids.index(escalate_from) + 1 if escalate_from in ids else 0
+            tried.add(escalate_from)
             escalations.append({"from": escalate_from, "reason": escalate_reason or "caller"})
             self._note_escalation(stage)
+            want_escalation = True
+            ids = [m.id for m in chain]
+            if escalate_from in ids:  # chain models up to and including it count as tried
+                tried.update(ids[:ids.index(escalate_from) + 1])
         deadline = self.clock() + pol.timeout_s
+        est_tokens = sum(len(m_["content"]) for m_ in messages) // 4 + max_tokens
 
         if cache_key is not None:  # model-independent key (e.g. extraction by text hash)
             hit = self._cache_get(self._cache_key(stage, None, messages, json_mode, cache_key))
             if hit:
                 return self._from_cache(stage, hit, stage_run_id)
 
+        def next_model() -> ModelSpec | None:
+            if want_escalation:
+                for m_ in esc_queue:
+                    if m_.id not in tried:
+                        return m_
+            for m_ in chain:
+                if m_.id not in tried:
+                    return m_
+            return None
+
         prev_model: str | None = escalate_from
-        for m in chain[start:]:
+        while (m := next_model()) is not None:
+            tried.add(m.id)
             if cache_key is None:
                 hit = self._cache_get(self._cache_key(stage, m, messages, json_mode, None))
                 if hit:
@@ -362,8 +432,11 @@ class ModelRouter:
             if not br.allow():
                 attempts.append({"model": m.id, "outcome": "skipped", "reason": "breaker open"})
                 continue
+            if m.rpd and self._calls_today(m) >= m.rpd:
+                attempts.append({"model": m.id, "outcome": "skipped", "reason": "daily quota"})
+                continue
             bucket = self._bucket(m)
-            wait = bucket.wait_time()
+            wait = bucket.wait_time(est_tokens)
             if wait > remaining:
                 attempts.append({"model": m.id, "outcome": "skipped", "reason": "rate bucket"})
                 continue
@@ -375,7 +448,7 @@ class ModelRouter:
                 remaining = deadline - self.clock()
                 if remaining <= 0:
                     break
-                bucket.take()
+                bucket.take(est_tokens)
                 t0 = self.clock()
                 try:
                     reply = await provider.complete(m, messages, json_mode=json_mode,
@@ -397,7 +470,8 @@ class ModelRouter:
                         if backoff < deadline - self.clock():
                             await self.sleep(backoff)
                             continue
-                    break  # failover to the next model
+                    want_escalation = False  # provider error: failover, not escalation
+                    break
                 lat = self.clock() - t0
                 self._breaker_event(m, br.success(), stage)
                 cost, est = self.registry.cost(m, reply.tokens_in, reply.tokens_out)
@@ -418,6 +492,7 @@ class ModelRouter:
                     escalations.append({"from": m.id, "reason": reason})
                     self._note_escalation(stage)
                     prev_model = m.id
+                    want_escalation = True
                     break
                 self._log_call(stage=stage, m=m, outcome="ok", latency=lat, tin=reply.tokens_in,
                                tout=reply.tokens_out, cost=cost, est=est,
@@ -437,6 +512,10 @@ class ModelRouter:
 
     def _guard_independence(self, stage: str, m: ModelSpec) -> None:
         """Last check before any request leaves: reserve the provider for this role."""
+        never = set(self.routing.stage(stage).never_providers) if stage in self.routing.stages \
+            else set()
+        if m.provider in never:
+            raise IndependenceViolation(f"{stage} may never use provider {m.provider}")
         if stage == EXAMINER:
             banned = self._reserved(BUILDER) | {p for p in [self.builder_primary_provider()] if p}
             if m.provider in banned:

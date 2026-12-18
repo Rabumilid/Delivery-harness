@@ -1,13 +1,16 @@
-# Model registry: one entry per reachable model. Only env variable NAMES live here, never values.
-# tiers: which routing tiers this model may serve (high / mid / fast).
-# price_per_mtok: USD per 1M tokens; null = unknown -> cost is computed with
-# defaults.estimate_price_per_mtok and marked "estimated".
-# rpm: requests per minute for the provider's token bucket (free tiers are tight).
+# Model registry: one entry per model. Only env variable NAMES live here, never values.
+# tiers: routing tiers this model may serve (high / mid / fast); [] = only by explicit model:<id>.
+# price_per_mtok: USD per 1M tokens; null = unknown -> cost uses defaults.estimate_price_per_mtok,
+#   marked "estimated". Free tiers are priced 0.0 (quota-limited, not billed).
+# rpm / tpm / rpd: free-tier limits per model (requests/min, tokens/min, requests/day).
+# enabled: false keeps the entry for the record; the loader skips it (reason in disabled_reason).
 version: 1
 defaults:
   estimate_price_per_mtok: {input: 3.0, output: 15.0}
 models:
   grok-4.7:
+    enabled: false
+    disabled_reason: "2026-12-18 smoke: HTTP 403 'team has no credits or licenses' (paid provider)"
     provider: xai
     api: openai
     base_url_env: XAI_BASE_URL
@@ -15,22 +18,82 @@ models:
     model_env: XAI_MODEL
     model: grok-4.7
     tiers: [high]
-    # 2026-12-18 smoke: HTTP 403 "team has no credits" -> unreachable until credits are added
     capabilities: {json_mode: true, tool_calling: true, reasoning_effort: false, context_window: null}
     price_per_mtok: {input: null, output: null}
     rpm: 30
+  gemini-3.8-flash:
+    provider: gemini
+    api: openai
+    base_url_env: GEMINI_BASE_URL
+    key_env: GEMINI_API_KEY
+    model: gemini-3.8-flash
+    tiers: [mid]
+    capabilities: {json_mode: true, tool_calling: true, reasoning_effort: true, context_window: null}
+    price_per_mtok: {input: 0.0, output: 0.0}
+    rpm: 10
+    tpm: 250000
+    rpd: 500
+  gemini-3.5-flash-lite:
+    provider: gemini
+    api: openai
+    base_url_env: GEMINI_BASE_URL
+    key_env: GEMINI_API_KEY
+    model: gemini-3.5-flash-lite
+    tiers: [fast]
+    capabilities: {json_mode: true, tool_calling: true, reasoning_effort: true, context_window: null}
+    price_per_mtok: {input: 0.0, output: 0.0}
+    rpm: 15
+    tpm: 250000
+    rpd: 1000
   gemini-4-hydrogen:
+    # escalation target only: 2026-12-18 smoke 97 s / 111 s / 503 "high demand"
     provider: gemini
     api: openai
     base_url_env: GEMINI_BASE_URL
     key_env: GEMINI_API_KEY
     model_env: GEMINI_MODEL
     model: gemini-4-hydrogen
-    tiers: [high, mid, fast]
-    # 2026-12-18 smoke: JSON mode works; trivial reply 97.0 s (default effort); at "low" 4.5 s,
-    # then 60 s timeout, 111 s, 503 "high demand" x2 -> overloaded/unreliable right now
+    tiers: []
     capabilities: {json_mode: true, tool_calling: true, reasoning_effort: true, context_window: null}
-    price_per_mtok: {input: null, output: null}
-    rpm: 15
-# Sim Hours sandbox gateway models (SIMHOURS_MODEL_OPENAI_BASE_URL / _ANTHROPIC_BASE_URL /
-# SIMHOURS_MODEL_API_KEY) are added automatically at load time; see harness/factory/models/registry.py.
+    price_per_mtok: {input: 0.0, output: 0.0}
+    rpm: 5
+    tpm: 125000
+    rpd: 100
+  groq-examiner:
+    provider: groq
+    api: openai
+    base_url_env: GROQ_BASE_URL
+    key_env: GROQ_API_KEY
+    model_env: GROQ_MODEL_EXAMINER
+    model: openai/gpt-oss-120b
+    tiers: [high]
+    capabilities: {json_mode: true, tool_calling: true, reasoning_effort: true, context_window: null}
+    price_per_mtok: {input: 0.0, output: 0.0}
+    rpm: 30
+    tpm: 8000
+    rpd: 1000
+  groq-fast:
+    provider: groq
+    api: openai
+    base_url_env: GROQ_BASE_URL
+    key_env: GROQ_API_KEY
+    model_env: GROQ_MODEL_FAST
+    model: llama-3.1-8b-instant
+    tiers: [fast]
+    capabilities: {json_mode: true, tool_calling: true, reasoning_effort: false, context_window: null}
+    price_per_mtok: {input: 0.0, output: 0.0}
+    rpm: 30
+    tpm: 6000
+    rpd: 14400
+  nvidia-llama:
+    provider: nvidia
+    api: openai
+    base_url_env: NVIDIA_BASE_URL
+    key_env: NVIDIA_API_KEY
+    model_env: NVIDIA_MODEL
+    model: meta/llama-3.3-70b-instruct
+    tiers: [mid]
+    capabilities: {json_mode: true, tool_calling: true, reasoning_effort: false, context_window: null}
+    price_per_mtok: {input: 0.0, output: 0.0}
+    rpm: 40
+# Sim Hours sandbox gateway models (SIMHOURS_MODEL_* env) are added automatically at load time.

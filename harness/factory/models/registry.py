@@ -42,6 +42,8 @@ class ModelSpec:
     price_in: float | None = None   # USD per 1M input tokens
     price_out: float | None = None
     rpm: int = 30
+    tpm: int | None = None       # tokens per minute (free-tier quota), None = unlimited
+    rpd: int | None = None       # requests per day, None = unlimited
 
     @property
     def base_url(self) -> str:
@@ -60,6 +62,7 @@ class ModelSpec:
 @dataclass
 class Registry:
     models: dict[str, ModelSpec]
+    disabled: dict[str, str] = field(default_factory=dict)   # id -> reason
     estimate_in: float = 3.0
     estimate_out: float = 15.0
 
@@ -109,7 +112,11 @@ def load_registry(path: Path | None = None, *, include_gateway: bool = True) -> 
     data = yaml.safe_load((path or CONFIG_DIR / "models.yaml").read_text()) or {}
     est = (data.get("defaults") or {}).get("estimate_price_per_mtok") or {}
     models: dict[str, ModelSpec] = {}
+    disabled: dict[str, str] = {}
     for mid, e in (data.get("models") or {}).items():
+        if e.get("enabled", True) is False:
+            disabled[mid] = str(e.get("disabled_reason") or "disabled")
+            continue
         price = e.get("price_per_mtok") or {}
         model = setting(e["model_env"]) if e.get("model_env") else ""
         tiers = [t for t in e.get("tiers", []) if t in TIERS]
@@ -118,11 +125,13 @@ def load_registry(path: Path | None = None, *, include_gateway: bool = True) -> 
             model=model or e.get("model", mid), tiers=tiers,
             base_url_env=e.get("base_url_env", ""), key_env=e.get("key_env", ""),
             capabilities=e.get("capabilities") or {}, price_in=price.get("input"),
-            price_out=price.get("output"), rpm=int(e.get("rpm", 30)))
+            price_out=price.get("output"), rpm=int(e.get("rpm", 30)),
+            tpm=int(e["tpm"]) if e.get("tpm") else None,
+            rpd=int(e["rpd"]) if e.get("rpd") else None)
     if include_gateway:
         for m in gateway_models():
             models.setdefault(m.id, m)
-    return Registry(models=models, estimate_in=float(est.get("input", 3.0)),
+    return Registry(models=models, disabled=disabled, estimate_in=float(est.get("input", 3.0)),
                     estimate_out=float(est.get("output", 15.0)))
 
 
@@ -135,6 +144,9 @@ class StagePolicy:
     safe_fallback: str | None = None
     exclude_builder_providers: bool = False
     reasoning_effort: str | None = None  # low | medium | high; sent where the model supports it
+    escalate: list[str] = field(default_factory=list)   # tried first on invalid output
+    never_providers: list[str] = field(default_factory=list)
+    max_tokens: int = 4096
 
 
 @dataclass
@@ -142,6 +154,7 @@ class RoutingPolicy:
     stages: dict[str, StagePolicy]
     critical_stages: set[str]
     budget_usd: float
+    budget_tokens: int
     kill_switch_file: Path
     fast_tier_from: float
     critical_only_from: float
@@ -172,16 +185,21 @@ def load_routing(path: Path | None = None) -> RoutingPolicy:
     ks = Path(b.get("kill_switch_file", "var/MODELS_OFF"))
     if not ks.is_absolute():
         ks = config.ROOT / ks
+    default_effort = data.get("default_reasoning_effort")
     stages = {}
     for name, s in (data.get("stages") or {}).items():
         stages[name] = StagePolicy(name=name, chain=list(s["chain"]),
                                    timeout_s=float(s.get("timeout_s", 60)),
                                    reason=s.get("reason", ""), safe_fallback=s.get("safe_fallback"),
                                    exclude_builder_providers=bool(s.get("exclude_builder_providers")),
-                                   reasoning_effort=s.get("reasoning_effort"))
+                                   reasoning_effort=s.get("reasoning_effort", default_effort),
+                                   escalate=list(s.get("escalate") or []),
+                                   never_providers=list(s.get("never_providers") or []),
+                                   max_tokens=int(s.get("max_tokens", 4096)))
     changelog = data.get("changelog") or []
     return RoutingPolicy(
         stages=stages, critical_stages=set(data.get("critical_stages") or []), budget_usd=budget,
+        budget_tokens=int(setting("FACTORY_BUDGET_TOKENS") or b.get("tokens", 3_000_000)),
         kill_switch_file=ks, fast_tier_from=float(b.get("fast_tier_from", 0.7)),
         critical_only_from=float(b.get("critical_only_from", 0.9)),
         breaker_errors=int(br.get("errors", 3)), breaker_window_s=float(br.get("window_s", 60)),

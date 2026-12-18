@@ -23,7 +23,9 @@ stages:
   mold_writer: {chain: [model:A, model:B, model:C], timeout_s: 120, reason: quality}
   builder: {chain: [model:A, tier:high], timeout_s: 120, reason: code}
   examiner: {chain: [tier:high, tier:mid], exclude_builder_providers: true, timeout_s: 120, reason: indep}
-  extraction: {chain: [tier:fast], timeout_s: 8, safe_fallback: keyword_only, reason: latency}
+  extraction: {chain: [tier:fast], timeout_s: 8, max_tokens: 200, safe_fallback: keyword_only, reason: latency}
+  discovery: {chain: [model:B, model:C], escalate: [model:A], timeout_s: 120, reason: esc}
+  guarded: {chain: [model:B, model:C], never_providers: [p2], timeout_s: 60, reason: never}
 changelog:
   - {at: "2026-12-18", change: test, reason: test policy}
 """
@@ -49,11 +51,13 @@ class Fake:
     def __init__(self, clock, script):
         self.clock, self.script, self.calls, self.pos = clock, script, [], {}
         self.efforts = []
+        self.max_tokens = []
 
     async def complete(self, spec, messages, *, json_mode, timeout_s, max_tokens, stage,
                        reasoning_effort=None):
         self.calls.append(spec.id)
         self.efforts.append(reasoning_effort)
+        self.max_tokens.append(max_tokens)
         seq = self.script[spec.id]
         i = self.pos.get(spec.id, 0)
         self.pos[spec.id] = i + 1
@@ -283,9 +287,15 @@ def test_real_config_files_parse(monkeypatch):
     for k in ("XAI_API_KEY", "GEMINI_API_KEY", "SIMHOURS_MODEL_API_KEY"):
         monkeypatch.delenv(k, raising=False)
     reg = load_registry()
-    assert {"grok-4.7", "gemini-4-hydrogen"} <= set(reg.models)
+    assert "grok-4.7" in reg.disabled and "grok-4.7" not in reg.models
+    assert {"gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-4-hydrogen", "groq-examiner",
+            "groq-fast", "nvidia-llama"} <= set(reg.models)
+    assert reg.models["gemini-4-hydrogen"].tiers == []          # escalation target only
     pol = load_routing()
     assert pol.stage("examiner").exclude_builder_providers
+    assert pol.stage("examiner").never_providers == ["gemini"]
+    assert pol.stage("builder").escalate == ["model:gemini-4-hydrogen"]
+    assert all(s.reasoning_effort == "low" for s in pol.stages.values())
     assert all(s.reason for s in pol.stages.values())
     assert pol.stage("extraction").timeout_s == 8
 
@@ -327,3 +337,47 @@ async def test_openai_provider_sends_reasoning_effort_only_when_supported(monkey
         await p.complete(spec, MSG, json_mode=True, timeout_s=5, max_tokens=10, stage="s",
                          reasoning_effort="low")
     assert seen[0]["reasoning_effort"] == "low" and "reasoning_effort" not in seen[1]
+
+
+async def test_escalate_only_model_used_on_invalid_output_not_on_failover(env):
+    make, *_ = env
+
+    def need_ok(d):
+        if d.get("ok") is not True:
+            raise ValueError("bad")
+    r, fake = make({"B": [E503], "C": [OK], "A": [OK]})
+    assert (await r.call("discovery", MSG, validate=need_ok)).model_id == "C"
+    assert "A" not in fake.calls                     # provider error -> failover, no escalation
+    r2, fake2 = make({"B": ['{"x": 1}'], "C": [OK], "A": [OK]}, run_id="r2")
+    res = await r2.call("discovery", [{"role": "user", "content": "q"}], validate=need_ok)
+    assert res.model_id == "A" and fake2.calls == ["B", "A"]   # invalid -> escalate first
+
+
+async def test_never_providers_enforced(env):
+    make, *_ = env
+    r, fake = make({"B": [OK], "C": [OK]})
+    assert (await r.call("guarded", MSG)).model_id == "C" and "B" not in fake.calls
+    with pytest.raises(IndependenceViolation):
+        r._guard_independence("guarded", _registry().models["B"])
+
+
+async def test_stage_max_tokens_and_token_quota(env):
+    make, clock, *_ = env
+    r, fake = make({"F": [OK]})
+    await r.call("extraction", MSG)
+    assert fake.max_tokens == [200]
+    from harness.factory.models.router import TokenBucket
+    b = TokenBucket(600, clock, tpm=1000)
+    b.take(900)
+    assert b.wait_time(900) > 0                      # token quota, not request rate, limits
+
+
+async def test_daily_quota_skips_model(env):
+    make, *_ = env
+    reg = _registry()
+    reg.models["B"].rpd = 1
+    r, fake = make({"B": [OK], "C": [OK]})
+    r.registry = reg
+    await r.call("intake", [{"role": "user", "content": "1"}])
+    res = await r.call("intake", [{"role": "user", "content": "2"}])
+    assert res.model_id == "C" and fake.calls == ["B", "C"]

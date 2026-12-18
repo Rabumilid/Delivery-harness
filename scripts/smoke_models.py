@@ -1,6 +1,7 @@
-"""One real smoke call per configured model: "Reply with OK", JSON mode on.
+"""One real smoke call per enabled model: "Reply with OK", JSON mode on.
 
-uv run python scripts/model_smoke.py [reasoning_effort]   (default: low; "none" sends nothing)
+uv run python scripts/smoke_models.py [reasoning_effort]   (default: low; "none" sends nothing)
+reasoning_effort is sent only to models whose capabilities allow it. Disabled models are listed.
 Prints model, latency, tokens, cost and whether JSON mode worked. Each call is recorded as a
 model.call event and a model_calls row (stage "smoke", run_id "smoke"). Never prints keys.
 """
@@ -37,7 +38,8 @@ async def main() -> int:
         try:
             r = await providers[m.api].complete(m, MESSAGES, json_mode=True, timeout_s=60,
                                                 max_tokens=512, stage="smoke",
-                                                reasoning_effort=effort)
+                                                reasoning_effort=effort
+                                                if m.capabilities.get("reasoning_effort") else None)
         except ProviderError as e:
             lat = time.monotonic() - t0
             router._log_call(stage="smoke", m=m, outcome=e.kind, latency=lat, reason=str(e))
@@ -61,6 +63,8 @@ async def main() -> int:
     print("|---|---|---|---|---|---|---|")
     for row in rows:
         print("| " + " | ".join(row) + " |")
+    for mid, why in reg.disabled.items():
+        print(f"| {mid} | - | disabled: {why} | | | | |")
     return 0
 
 

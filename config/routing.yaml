@@ -1,12 +1,18 @@
-# Routing policy per stage. Selectors: model:<registry id> | tier:<high|mid|fast>[@<provider>] |
-# provider:<name>. Chains are tried in order; a model already in the chain is not repeated.
-# reasoning_effort (low|medium|high) is sent only to models whose capabilities allow it.
-# Every edit must add a changelog entry with its reason: the router logs a routing.change event
-# (with that reason) whenever this file's content changes, and RESULTS.md measures the effect.
-version: 1
+# Routing policy per stage (model stages only; planner and mold critic are deterministic code).
+# chain: tried in order on provider errors (429 after backoff, 5xx, timeout, 4xx) = failover.
+# escalate: models tried first when output fails validation or the caller escalates (e.g. unit
+#   tests failed twice); then the rest of the chain. Selectors: model:<id> | tier:<t>[@provider]
+#   | provider:<name>.
+# never_providers: providers this stage may never use (enforced in code, also under fallback).
+# reasoning_effort is sent only to models whose capabilities allow it. max_tokens caps output.
+# Every edit adds a changelog entry with its reason; the router logs a routing.change event when
+# this file changes, and RESULTS.md shows each change with its measured effect.
+version: 2
 critical_stages: [builder, examiner, gate]
+default_reasoning_effort: low
 budget:
   usd: 5.0                         # per run; SIMHOURS_BUDGET_USD overrides
+  tokens: 3000000                  # per run; FACTORY_BUDGET_TOKENS overrides
   kill_switch_file: var/MODELS_OFF # exists -> no model calls at all
   fast_tier_from: 0.70             # spend fraction: non-critical stages drop to the fast tier
   critical_only_from: 0.90         # only critical stages may call models
@@ -14,59 +20,61 @@ breaker: {errors: 3, window_s: 60, open_s: 120}
 rate_limit: {retries: 2, base_s: 1.0, max_s: 20.0}
 max_escalations: 2
 stages:
-  intake:
-    chain: [tier:fast, tier:mid]
-    reasoning_effort: low
-    timeout_s: 60
-    reason: short structured outputs; speed matters more than depth
-  planner:
-    chain: [tier:fast, tier:mid]
-    reasoning_effort: low
-    timeout_s: 60
-    reason: short structured outputs (issue list); speed
   discovery:
-    chain: [tier:mid, tier:high]
-    reasoning_effort: low
-    timeout_s: 60
-    reason: question wording decides what people reveal
+    chain: [model:gemini-3.8-flash, provider:nvidia]
+    escalate: [model:gemini-4-hydrogen]
+    timeout_s: 120
+    max_tokens: 2000
+    reason: question wording decides what people reveal; fast Gemini first, strongest Gemini only on invalid output
   mold_writer:
-    chain: [tier:high, tier:mid]
-    reasoning_effort: medium
+    chain: [model:gemini-3.8-flash, provider:nvidia]
+    escalate: [model:gemini-4-hydrogen]
     timeout_s: 120
-    reason: mold errors spread into every later stage
-  mold_critic:
-    chain: [tier:high, tier:mid]
-    reasoning_effort: medium
-    timeout_s: 120
-    reason: mold errors spread into every later stage
+    max_tokens: 6000
+    reason: mold errors spread into every later stage; escalate only when the critic or schema rejects it
   builder:
-    chain: [model:grok-4.7, tier:high]
-    reasoning_effort: medium
+    chain: [model:gemini-3.8-flash, provider:nvidia]
+    escalate: [model:gemini-4-hydrogen]
     timeout_s: 120
-    reason: code correctness; strongest coding model first, other high-tier model as fallback
-  examiner:
-    chain: [provider:gemini, tier:high, tier:mid]
-    reasoning_effort: medium
-    exclude_builder_providers: true
-    timeout_s: 120
-    reason: independent second opinion; never the builder's provider (enforced in code)
-  extraction:
-    chain: [tier:fast@gemini, tier:fast]
-    reasoning_effort: low
-    timeout_s: 8
-    safe_fallback: keyword_only
-    reason: runs on the live path; latency, cost and determinism (cached by text hash)
+    max_tokens: 4000
+    reason: code correctness; one issue at a time; escalate when unit tests fail twice
+  intake:
+    chain: [model:gemini-3.5-flash-lite, model:groq-fast]
+    timeout_s: 60
+    max_tokens: 1500
+    reason: short structured outputs (folded into discovery planning); cheapest model first
   labeller:
-    chain: [tier:fast]
-    reasoning_effort: low
+    chain: [model:gemini-3.5-flash-lite, model:groq-fast]
     timeout_s: 30
+    max_tokens: 300
     safe_fallback: heuristics_only
     reason: low stakes; heuristics win on safety
+  examiner:
+    chain: [model:groq-examiner, provider:nvidia]
+    exclude_builder_providers: true
+    never_providers: [gemini]
+    timeout_s: 120
+    max_tokens: 4000
+    reason: independent second opinion; different provider from the builder (Gemini), enforced in code
+  extraction:
+    chain: [model:groq-fast]
+    timeout_s: 8
+    max_tokens: 200
+    safe_fallback: keyword_only
+    reason: live path; latency, cost and determinism (cached by text hash + facts schema version)
 changelog:
   - at: "2026-12-18"
     change: initial policy
     reason: start cheap where outputs are short and structured; strongest model where errors spread (mold, code); examiner on a different provider than the builder
   - at: "2026-12-18"
-    change: per-stage reasoning_effort (low for intake, planner, discovery, extraction, labeller; medium for mold, builder, examiner)
+    change: per-stage reasoning_effort
     reason: smoke call on gemini-4-hydrogen took 97.0 s at default effort; lower effort is the only latency lever we control
-    measured_effect: "inconclusive (2026-12-18 12:05-12:20 UTC): default 97.0 s; low: 4.5 s, then 60 s timeout, 111.0 s, and 503 'high demand' twice. Latency is dominated by provider load, not effort"
+    measured_effect: "inconclusive: default 97.0 s; low: 4.5 s, then 60 s timeout, 111.0 s, and 503 'high demand' twice"
+  - at: "2026-12-18"
+    change: disable grok-4.7 (xAI)
+    reason: "smoke: HTTP 403 'team has no credits or licenses'; paid provider"
+    measured_effect: "builder primary moves from xAI to Gemini"
+  - at: "2026-12-18"
+    change: free providers only; builder/mold/discovery on gemini-3.8-flash with gemini-4-hydrogen as escalation-only and NVIDIA as fallback; intake/labeller on gemini-3.5-flash-lite then Groq fast; examiner on Groq gpt-oss-120b then NVIDIA, never Gemini; extraction on Groq fast then keyword-only; reasoning_effort low by default; planner and mold critic made deterministic (no model)
+    reason: gemini-4-hydrogen too slow/overloaded (97 s, 111 s, 503) to be a primary; free tiers keep cost at 0; examiner must differ from the builder's provider; deterministic planner/critic cost no tokens
+    measured_effect: "pending: scripts/smoke_models.py"
