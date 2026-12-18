@@ -1,0 +1,11 @@
+[
+ {"name": "claims_get_claim", "description": "Get one claim.", "inputSchema": {"type": "object", "properties": {"claim_id": {"type": "string"}}, "required": ["claim_id"]}},
+ {"name": "devices_get_device", "description": "Get one registered device.", "inputSchema": {"type": "object", "properties": {"device_id": {"type": "string"}}, "required": ["device_id"]}},
+ {"name": "claims_reply", "description": "Reply to the customer on a claim.", "inputSchema": {"type": "object", "properties": {"claim_id": {"type": "string"}, "body": {"type": "string"}}, "required": ["claim_id", "body"]}},
+ {"name": "claims_add_note", "description": "Internal note on a claim.", "inputSchema": {"type": "object", "properties": {"claim_id": {"type": "string"}, "body": {"type": "string"}}, "required": ["claim_id", "body"]}},
+ {"name": "claims_set_status", "description": "Set claim status.", "inputSchema": {"type": "object", "properties": {"claim_id": {"type": "string"}, "status": {"type": "string", "enum": ["open", "approved", "declined", "waiting_on_customer", "with_agent"]}}, "required": ["claim_id", "status"]}},
+ {"name": "visits_book_visit", "description": "Book a technician visit.", "inputSchema": {"type": "object", "properties": {"claim_id": {"type": "string"}, "device_id": {"type": "string"}, "idempotency_key": {"type": "string"}}, "required": ["claim_id", "device_id", "idempotency_key"]}},
+ {"name": "vouchers_issue", "description": "Issue a repair voucher.", "inputSchema": {"type": "object", "properties": {"claim_id": {"type": "string"}, "amount_cents": {"type": "integer"}, "idempotency_key": {"type": "string"}}, "required": ["claim_id", "amount_cents", "idempotency_key"]}},
+ {"name": "approvals_request", "description": "Ask a manager to approve.", "inputSchema": {"type": "object", "properties": {"claim_id": {"type": "string"}, "amount_cents": {"type": "integer"}, "reason": {"type": "string"}, "idempotency_key": {"type": "string"}}, "required": ["claim_id", "amount_cents", "reason", "idempotency_key"]}},
+ {"name": "chat_post_message", "description": "Post to a team channel.", "inputSchema": {"type": "object", "properties": {"channel": {"type": "string"}, "text": {"type": "string"}}, "required": ["channel", "text"]}}
+]

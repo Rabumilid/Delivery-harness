@@ -78,6 +78,8 @@ class KindDef(_M):
     entity: str = ""
     entity_key: str = ""
     gather: list[dict[str, Any]] = Field(default_factory=list)
+    text: list[str] = Field(default_factory=list)   # snapshot paths of customer text: extraction only
+    time: str = ""                                  # snapshot path of the entity's own time
 
 
 class Approvals(_M):
@@ -123,6 +125,7 @@ class Mold(_M):
     schedule_jobs: list[dict[str, Any]] = Field(default_factory=list)
     webhooks: list[dict[str, Any]] = Field(default_factory=list)
     change_policy: dict[str, Any] = Field(default_factory=dict)
+    errors: dict[str, Any] = Field(default_factory=dict)   # read_retry_seconds, max_retries
     open_questions: list[Any] = Field(default_factory=list)
     changelog: list[dict[str, Any]] = Field(default_factory=list)
 

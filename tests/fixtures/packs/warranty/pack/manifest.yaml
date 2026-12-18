@@ -1,0 +1,21 @@
+tools:
+  claims_get_claim: {access: read}
+  devices_get_device: {access: read}
+  claims_reply: {access: write}
+  claims_add_note: {access: write}
+  claims_set_status: {access: write}
+  visits_book_visit: {access: write, irreversible: true}
+  vouchers_issue: {access: write, money: true}
+  approvals_request: {access: write}
+  chat_post_message: {access: write}
+reads:
+  lookup.claim: {tool: claims_get_claim}
+  lookup.device: {tool: devices_get_device}
+bindings:
+  reply: {tool: claims_reply, args: {claim_id: $entity, body: $body}}
+  note: {tool: claims_add_note, args: {claim_id: $entity, body: $body}}
+  set_status: {tool: claims_set_status, args: {claim_id: $entity, status: $status}}
+  book_visit: {tool: visits_book_visit, args: {claim_id: $entity, device_id: $snap.device.device_id, idempotency_key: $idem}}
+  voucher: {tool: vouchers_issue, args: {claim_id: $entity, amount_cents: $amount, idempotency_key: $idem}, cap: device.coverage_left_cents}
+  request_approval: {tool: approvals_request, args: {claim_id: $entity, amount_cents: $amount, reason: $subject, idempotency_key: $idem}}
+  post_summary: {tool: chat_post_message, args: {channel: ops-daily, text: $body}}

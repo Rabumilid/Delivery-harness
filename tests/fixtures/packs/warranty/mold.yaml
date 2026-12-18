@@ -1,0 +1,73 @@
+# Synthetic NON-refund client for kernel tests: appliance warranty claims (invented, not a real firm).
+version: "1.0.0"
+client: {name: Fernhill Appliances, currency: USD, amounts_in: cents, timezone: UTC}
+delivery_kinds:
+  - kind: claim.created
+    entity: claim
+    entity_key: payload.claim_id
+    text: [claim.description, payload.text]
+    time: claim.created_at
+    gather:
+      - {role: lookup.claim, args: {claim_id: payload.claim_id}, as: claim}
+      - {role: lookup.device, args: {device_id: claim.device_id}, as: device, optional: true}
+facts:
+  - {name: hazard, type: bool, safety: true, keywords: [smoke, spark, burning, fire, electric shock], source: brief}
+  - {name: fault, type: enum, values: [no_power, noisy, leaking, cosmetic, unknown], keywords: {no_power: ["won't turn on", no power, dead], noisy: [noise, rattl, grind], leaking: [leak, water on the floor], cosmetic: [scratch, dent]}, source: brief}
+  - {name: wants_voucher, type: bool, keywords: [voucher, money back], source: brief}
+params:
+  - {name: warranty_days, value: 365, source: "policy W2"}
+  - {name: voucher_pct, value: 50, source: "policy W4"}
+  - {name: approval_limit_cents, value: 20000, comparison: strictly_above, source: "policy W8"}
+derive:
+  age_days: {days_between: [{path: device.purchased_on}, {path: claim.created_at}]}
+calcs:
+  - {name: voucher, inputs: [device, params.voucher_pct], returns: "money lines", spec: "voucher_pct of the repair estimate, capped by coverage left (W4, W6)"}
+effects:
+  reply: {role: message.reply}
+  note: {role: message.note}
+  set_status: {role: status.set}
+  book_visit: {role: action.book}
+  voucher: {role: money.voucher, money: true}
+  request_approval: {role: approval.request}
+  post_summary: {role: notify.post}
+approvals:
+  effect: request_approval
+  param: approval_limit_cents
+  comparison: strictly_above
+  max_lines_above: 1
+  subject_template: approval_subject
+  hold_template: approval_hold
+  cite: [W8]
+  decision_event: approval.decided
+  on_reject: [{note: approval_rejected_note}, {reply: approval_rejected_reply}, {status: with_agent}]
+handoff: {note_effect: note, status_effect: set_status, status: with_agent, note_template: handoff_note}
+replies: {effect: reply, sign_off: "Fernhill Appliances Care", sort_cites: true}
+rules:
+  - {id: W9-hazard, priority: 10, when: {fact: hazard, eq: true}, then: [{handoff: "hazard reported (W9)"}], cite: [W9], source: brief}
+  - {id: W1-no-device, priority: 20, when: {path: device, missing: true}, then: [{reply: ask_device}, {status: waiting_on_customer}], cite: [W1], summary: "asked for the device serial (W1)", source: brief}
+  - {id: W2-expired, priority: 30, when: {var: age_days, gt: {param: warranty_days}}, then: [{reply: decline_expired}, {status: declined}], cite: [W2], summary: "declined: day {age_days} > {warranty_days} (W2)", source: brief}
+  - {id: W3-cosmetic, priority: 40, when: {fact: fault, eq: cosmetic}, then: [{reply: decline_cosmetic}, {status: declined}], cite: [W3], summary: "declined: cosmetic (W3)", source: brief}
+  - {id: W1-ask-fault, priority: 45, when: {fact: fault, eq: unknown}, then: [{reply: ask_fault}, {status: waiting_on_customer}], cite: [W1], summary: "asked what is wrong (W1)", source: brief}
+  - id: W4-voucher
+    priority: 50
+    when: {fact: wants_voucher, eq: true}
+    then:
+      - {money: voucher, calc: voucher, approval: true}
+      - {reply: voucher_issued, vars: {total: {calc: voucher, key: total}}}
+      - {status: approved}
+    cite: [W4]
+    summary: "voucher {money_total:money} ({cites}) day {age_days}"
+    source: brief
+  - id: W1-visit
+    priority: 60
+    then: [{effect: book_visit}, {reply: visit_booked}, {status: approved}]
+    cite: [W1]
+    summary: "visit booked ({cites}) day {age_days}"
+    source: brief
+schedule_jobs:
+  - {name: daily_summary, kind: schedule.daily_summary, handler: daily_summary, period: day, source: brief}
+webhooks:
+  - {type: approval.decided, handler: approval_decided}
+  - {type: visit.completed, handler: record_only}
+errors: {read_retry_seconds: 30, max_retries: 3}
+change_policy: {applies_by: entity_created_at}

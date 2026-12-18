@@ -5,6 +5,7 @@
     pack/templates.yaml  {template_name: "text with {vars} and {amount:money}"}
     pack/facts.py        optional: pack-specific fact helpers (ids/enums/bools only)
     pack/jobs.py         optional: `jobs = {name: handler}` schedule handlers
+    pack/manifest.yaml   effect bindings and read roles -> real world tools (see kernel/manifest.py)
 
 The kernel imports pack code from the pack's own directory under a unique module name.
 """
@@ -20,6 +21,7 @@ from typing import Any
 import yaml
 
 from harness.kernel.calcs import CalcRegistry
+from harness.kernel.manifest import Manifest, check_manifest, load_manifest
 from harness.kernel.mold import Mold, load_mold, validate_mold
 from harness.kernel.rules import Engine
 
@@ -34,10 +36,21 @@ class Pack:
     jobs: dict[str, Any] = field(default_factory=dict)
     engine: Engine | None = None
     calcs_module: ModuleType | None = None
+    manifest: Manifest | None = None
 
-    def issues(self, profile_roles: set[str] | None = None) -> list[str]:
-        return validate_mold(self.mold, calc_names=self.calcs.names(),
-                             template_names=set(self.templates), profile_roles=profile_roles)
+    def issues(self, profile_roles: set[str] | None = None,
+               world_tools: dict[str, dict[str, Any]] | None = None) -> list[str]:
+        out = validate_mold(self.mold, calc_names=self.calcs.names(),
+                            template_names=set(self.templates), profile_roles=profile_roles)
+        for j in self.mold.schedule_jobs:
+            if j.get("handler") and j["handler"] not in self.jobs:
+                out.append(f"schedule job {j.get('name')}: handler {j['handler']} not in pack/jobs.py")
+        if world_tools is not None:
+            if self.manifest is None:
+                out.append("pack/manifest.yaml is missing")
+            else:
+                out += check_manifest(self.manifest, self.mold, world_tools)
+        return out
 
 
 def _load_module(path: Path, tag: str) -> ModuleType:
@@ -67,7 +80,9 @@ def load_pack(root: Path) -> Pack:
     facts = _load_module(fp, "facts") if fp.exists() else None
     jp = root / "pack" / "jobs.py"
     jobs = getattr(_load_module(jp, "jobs"), "jobs", {}) if jp.exists() else {}
+    mp = root / "pack" / "manifest.yaml"
+    manifest = load_manifest(mp) if mp.exists() else None
     pack = Pack(root=root, mold=mold, calcs=calcs, templates=templates, facts=facts, jobs=jobs,
-                calcs_module=cmod)
+                calcs_module=cmod, manifest=manifest)
     pack.engine = Engine(mold, calcs, templates)
     return pack
