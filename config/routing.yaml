@@ -68,12 +68,12 @@ stages:
     safe_fallback: heuristics_only
     reason: low stakes; heuristics win on safety; free models only
   examiner:
-    chain: [model:groq-examiner, provider:nvidia, model:or-glm-5.3-flash]
+    chain: [model:groq-examiner, model:or-qwen3.7-flash, model:or-glm-5.3-flash]
     exclude_builder_providers: true
     never_providers: [gemini]
-    timeout_s: 120
-    max_tokens: 3000
-    reason: independent second opinion; checks written in batches of 4 rules (short outputs fit free-tier limits); OpenRouter z-ai as last model; model MAKER differs from the builder's (openai via Groq vs deepseek/google), enforced in code also under fallback
+    timeout_s: 60
+    max_tokens: 2000
+    reason: independent second opinion; ONE rule per call as compact test-case rows (short prompt and output fit Groq's 8K tokens/min, paced by its token bucket); cheapest non-deepseek, non-google OpenRouter models as fallback; model MAKER differs from the builder's, enforced in code also under fallback
   extraction:
     chain: [model:groq-fast]
     timeout_s: 8
@@ -120,3 +120,7 @@ changelog:
     change: or-glm-5.3-flash gets low, hidden reasoning (capability reasoning_required) instead of reasoning disabled
     reason: "rehearsal 9: glm-5.3-flash answered HTTP 400 'Reasoning is mandatory for this endpoint and cannot be disabled' as the intake fallback (and it is the examiner's last model)"
     measured_effect: "pending: rehearsal 10"
+  - at: "2026-12-18"
+    change: examiner writes compact test-case rows, one rule per call (max_tokens 2000, timeout 60 s); groq-examiner json_mode off (prompt asks JSON only, tolerant parse); nvidia-llama disabled; examiner fallback or-qwen3.7-flash (qwen, $0.03/$0.13 per 1M, cheapest non-deepseek non-google model with JSON output) then or-glm-5.3-flash
+    reason: "rehearsal 10: groq-examiner HTTP 400 'Failed to generate JSON' on 4 of 4 batch calls, nvidia 410 Gone on 4 of 4, glm-5.3-flash invalid JSON on long outputs (3-8K chars) and one empty answer: 0 model checks, gate unverified"
+    measured_effect: "pending: next rehearsal"

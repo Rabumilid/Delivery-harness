@@ -16,9 +16,10 @@ from pydantic import BaseModel, Field, ValidationError
 
 from harness import events
 from harness.factory.agents import common as C
+from harness.factory.agents import examiner_rows as R
 from harness.factory.agents.common import Services
 from harness.factory.agents.planner import calc_rules, load_mold
-from harness.factory.agents.shapes import conform_fixtures, normalise_expect, result_skeletons
+from harness.factory.agents.shapes import conform_fixtures, normalise_expect, result_skeleton, result_skeletons
 from harness.factory.agents.template_checks import SOURCE as TEMPLATE_SOURCE, template_scenarios
 from harness.factory.agents.spec import MOLD_SPEC, SCENARIO_SPEC
 from harness.factory.orchestrator import StageCtx, StageResult
@@ -53,6 +54,9 @@ class Expect(BaseModel):
     effects: list[dict[str, Any]] = Field(default_factory=list)
     no_effects: list[str] = Field(default_factory=list)
     cites: list[str] = Field(default_factory=list)
+    not_rule: str | None = None                  # derived boundary: this rule must NOT decide
+    once: list[str] = Field(default_factory=list)  # duplicate / re-send: each at most once
+    no_text: list[str] = Field(default_factory=list)  # markers that must never reach tool args
 
 
 class Scenario(BaseModel):
@@ -62,6 +66,7 @@ class Scenario(BaseModel):
     fixtures: dict[str, list[dict[str, Any]]] = Field(default_factory=dict)
     steps: list[Step]
     expect: Expect = Field(default_factory=Expect)
+    down: list[str] = Field(default_factory=list)  # read tools answering 503 throughout
 
 
 def scenario_problems(s: Scenario, m: Mold, read_tools: set[str]) -> list[str]:
@@ -156,33 +161,119 @@ def changed_rules(old: Mold | None, new: Mold) -> set[str]:
     return changed
 
 
-def _user(m: Mold, prof, man: dict[str, Any], only: set[str] | None) -> str:
-    keep = ("delivery_kinds", "facts", "params", "derive", "calcs", "effects", "approvals", "handoff",
-            "schedule_jobs", "webhooks", "change_policy", "rules")
-    d = m.model_dump(by_alias=True, exclude_defaults=True)
-    slim = {k: d[k] for k in keep if k in d}
-    slim["handoff"] = m.handoff.model_dump()          # defaults matter: the status value is checked
-    others = ""
-    if only is not None:
-        slim["rules"] = [r for r in d.get("rules") or [] if r.get("id") in only]
-        others = "\n".join(f"{r.id} p={r.priority} kind={r.kind} when={C.clip(json.dumps(r.when), 140)}"
-                           for r in m.rules if r.id not in only)
-    reads = "\n".join(f"{role} -> {b['tool']}" for role, b in (man.get("reads") or {}).items())
-    binds = "\n".join(f"{e}: {b['tool']}({', '.join(f'{a}={s}' for a, s in b['args'].items())})"
-                      for e, b in (man.get("bindings") or {}).items())
-    read_tools = {b["tool"] for b in (man.get("reads") or {}).values()}
-    tools = "\n".join(line for line in C.tools_compact(prof, "read").splitlines()
-                      if line.split("(")[0] in read_tools)
-    parts = ["MOLD:", yaml.safe_dump(slim, sort_keys=False, allow_unicode=True)[:16000],
-             "READ ROLES -> TOOLS:", reads, "READ TOOLS:", tools,
-             "EFFECT BINDINGS (expected effect args use these tool argument names):", binds,
-             "READ TOOL RESULTS (a fixture result has exactly this nesting; change values only):",
-             result_skeletons(prof, read_tools)]
-    if only is not None:
-        if others:
-            parts += ["OTHER RULES (tried in priority order too; make sure they do not match first):", others]
-        parts.append("WRITE 1-2 SCENARIOS PER RULE, ONLY FOR: " + ", ".join(sorted(only)) + " (max 8)")
+ROW_SYSTEM = (
+    "You are an independent tester. You never see the implementation. From ONE rule of the client's "
+    "mold (plus the context it needs) write test-case rows a correct implementation must pass.\n" + R.ROW_SPEC)
+
+
+def _rule_line(r: Any) -> str:
+    return f"{r.id} p={r.priority} when={C.clip(json.dumps(r.when), 160)} then={C.clip(json.dumps(r.then), 100)}"
+
+
+def rule_user(m: Mold, r: Any, man: dict[str, Any], skel: dict[str, Any]) -> str:
+    """Only what one rule needs: the rule, its kind, the read paths, the rules tried before it, the
+    facts / params / derived values / calcs / effects it (or those earlier rules) use."""
+    kinds = R.rule_kinds(m, r)
+    kind = kinds[0] if kinds else ""
+    kdef = next((k for k in m.delivery_kinds if k.kind == kind), None)
+    earlier = [x for x in m.rules_for(kind) if x.id != r.id]
+    order = [x.id for x in m.rules_for(kind)]
+    earlier = [x for x in earlier if r.id in order and order.index(x.id) < order.index(r.id)]
+    scope = [r.when, r.then] + [x.when for x in earlier]
+    facts = R._names(scope, "fact")
+    params = R._names(scope, "param")
+    vars_ = R._names(scope, "var")
+    for v in list(vars_):
+        d = m.derive.get(v)
+        facts |= R._names(d, "fact")
+        params |= R._names(d, "param")
+    calcs = R._names(r.then, "calc")
+    effects = set(R._names(r.then, "effect")) | set(R._names(r.then, "money")) | set(R.money_effects(m))
+    parts = ["TARGET RULE:", json.dumps(r.model_dump(by_alias=True, exclude_defaults=True), default=str)]
+    if kdef is not None:
+        parts += [f"KIND {kdef.kind}: entity_key={kdef.entity_key} time={kdef.time or '-'} "
+                  f"text={','.join(kdef.text) or '-'}",
+                  "READ RESULT PATHS (alias.path = sample value):",
+                  R.read_paths(skel, R.alias_tools(kdef, man))]
+    elif kind in R.job_kinds(m):
+        job = next((j for j in m.schedule_jobs if (j.get("kind") or f"schedule.{j.get('name')}") == kind), {})
+        parts += [f"SCHEDULE JOB {kind}: {json.dumps(job, default=str)[:600]} (rows: set nothing, give 'at')"]
+    elif kind in R.webhook_types(m):
+        parts += [f"WEBHOOK {kind}: rows give 'data' (the event data object)"]
+    if earlier:
+        parts += ["RULES TRIED BEFORE IT (a row must not match these first):"] + [_rule_line(x) for x in earlier[:12]]
+    fdefs = [f for f in m.facts if f.name in facts]
+    if fdefs:
+        parts.append("FACTS (from customer text by keywords; unmatched -> false / first value):")
+        parts += [f"{f.name}: {f.type} {f.values or ''} keywords={json.dumps(f.keywords)[:240]}"
+                  + (" SAFETY" if f.safety else "") for f in fdefs]
+    pv = m.param_defaults()
+    if pv:
+        parts.append("PARAMS: " + ", ".join(f"{k}={json.dumps(v)}" for k, v in pv.items()
+                                            if k in params or len(pv) <= 12))
+    dv = {v: m.derive[v] for v in vars_ if v in m.derive}
+    if dv:
+        parts.append("DERIVED: " + json.dumps(dv)[:800])
+    for c in m.calcs:
+        if c.name in calcs:
+            parts.append(f"CALC {c.name}: {C.clip(c.spec, 700)} examples={json.dumps(c.examples)[:400]}")
+    binds = man.get("bindings") or {}
+    eff = [f"{e}: {b['tool']}({', '.join(f'{a}={s}' for a, s in (b.get('args') or {}).items())})"
+           for e, b in binds.items() if e in effects]
+    if eff:
+        parts += ["EFFECTS (expected fx args use these tool argument names):"] + eff
+    parts.append(f"HANDOFF STATUS: {m.handoff.status}")
+    if m.approvals and m.approvals.param:
+        parts.append(f"APPROVAL: {m.approvals.effect} when the amount is {m.approvals.comparison} "
+                     f"param {m.approvals.param}; the plan waits (deferred) until 'approve' decides")
+    parts.append(f"WRITE 1-{R.MAX_ROWS_PER_RULE} ROWS FOR RULE {r.id}.")
     return "\n".join(parts)
+
+
+def parse_rows(raw: Any, rid: str, m: Mold, man: dict[str, Any], skel: dict[str, Any]
+               ) -> tuple[list[R.Row], list[dict[str, Any]]]:
+    items = raw.get("rows") if isinstance(raw, dict) else raw
+    good: list[R.Row] = []
+    dropped: list[dict[str, Any]] = []
+    for i, it in enumerate(items if isinstance(items, list) else []):
+        try:
+            row = R.Row.model_validate(it)
+        except ValidationError as e:
+            dropped.append({"rule": rid, "i": i, "problems": [str(e)[:200]]})
+            continue
+        row.id = re.sub(r"[^A-Za-z0-9_.-]", "_", str(row.id or i))[:20] or str(i)
+        actions = {"handoff", "hand_off", "ask", "escalate"}       # rule actions written as effects
+        if any(f.e in actions and f.e not in m.effects for f in row.fx):
+            if row.status is None and any(f.e in ("handoff", "hand_off", "escalate") for f in row.fx):
+                row.status = m.handoff.status
+            row.fx = [f for f in row.fx if not (f.e in actions and f.e not in m.effects)]
+        row.no = [n for n in row.no if not (n in actions and n not in m.effects)]
+        for k in ("dup", "resend", "down", "not_rule", "no_text", "safety", "any_rule"):
+            setattr(row, k, R.Row.model_fields[k].get_default(call_default_factory=True))
+        sc, problems = R.compile_row(row, rid, m, man, skel, sid=f"x-{rid}-{row.id}")
+        if sc is None:
+            dropped.append({"rule": rid, "i": i, "problems": problems[:4]})
+            continue
+        try:
+            Scenario.model_validate(sc)
+        except ValidationError as e:
+            dropped.append({"rule": rid, "i": i, "problems": [str(e)[:200]]})
+            continue
+        if row.id not in {g.id for g in good}:
+            good.append(row)
+    return good[:R.MAX_ROWS_PER_RULE], dropped
+
+
+def _safe_id(s: str) -> str:
+    return re.sub(r"[^A-Za-z0-9_.-]", "_", s)[:80]
+
+
+def _order(m: Mold, ids: set[str]) -> list[str]:
+    """Rules that move money or write effects first, then replies, then the rest (catch-alls last)."""
+    def rank(r: Any) -> int:
+        t = json.dumps(r.then)
+        return 0 if ('"money"' in t or '"effect"' in t) else 1 if '"reply"' in t else 2 if r.when else 3
+    return [r.id for r in sorted((r for r in m.rules if r.id in ids), key=rank)]
 
 
 async def run_examining(svc: Services, ctx: StageCtx) -> StageResult:
@@ -199,80 +290,95 @@ async def run_examining(svc: Services, ctx: StageCtx) -> StageResult:
     old_mold = Mold.model_validate(meta["mold"]) if meta.get("mold") else None
     changed = changed_rules(old_mold, m)
     rule_ids = {r.id for r in m.rules}
-    kept: list[Scenario] = []
+    kept: list[dict[str, Any]] = []
     for f in sorted(hdir.glob("*.json")):
-        s = Scenario.model_validate(json.loads(f.read_text()))
-        if set(s.rules) <= rule_ids and not (set(s.rules) & changed):
-            kept.append(s)
+        rec = json.loads(f.read_text())
+        rules = set(rec.get("rules") or [])
+        if rules <= rule_ids and not (rules & changed):
+            kept.append(rec)
         else:
             f.unlink()                       # removed or changed rules: rewritten below
     read_tools = {b["tool"] for b in (man.get("reads") or {}).values()}
-    only = changed if old_mold is not None else None
-    new: list[Scenario] = []
+    skel = {t: result_skeleton(prof, t) for t in read_tools}
+    rules = {r.id: r for r in m.rules}
+    model_rows: dict[str, list[R.Row]] = {}
+    by: dict[str, dict[str, Any]] = {}
     dropped: list[dict[str, Any]] = []
     model = provider = maker = None
-    by: dict[str, dict[str, Any]] = {}
-    batches = templates = 0
-    if changed:
-        todo = [r.id for r in m.rules if r.id in changed]
-        for i in range(0, len(todo), BATCH_RULES):          # small batches: short outputs, free-tier TPM
-            batch = set(todo[i:i + BATCH_RULES])
-            if ctx.left() < 30:
-                events.log("examiner.out_of_time", order_id=ctx.order_id, rules=sorted(batch))
-                break
+    calls = 0
+    for rid in _order(m, changed):          # one rule per call: short prompt, short output
+        if ctx.left() < 30:
+            events.log("examiner.out_of_time", order_id=ctx.order_id, rule=rid)
+            break
 
-            def validate(d: Any, batch: set[str] = batch) -> None:
-                g, _ = parse_scenarios(d, m, read_tools, prof)
-                if not g:
-                    raise ValueError("no valid scenario in the output")
-            try:
-                res = await C.model_json(svc, ctx, "examiner", EXAMINER_SYSTEM, _user(m, prof, man, batch),
-                                         validate=validate)
-            except StageFallback as e:
-                events.log("examiner.batch_fallback", order_id=ctx.order_id, rules=sorted(batch), reason=e.reason)
-                continue
-            batches += 1
-            got, dr = parse_scenarios(res.data, m, read_tools, prof)
-            model, provider = res.model_id, res.provider
-            spec = svc.router(ctx.order.get("run_id") or "", ctx.product_id).registry.models.get(model)
-            maker = getattr(spec, "maker", None)
-            got = [s for s in got if s.id not in by]          # a batch may repeat an earlier id
-            for s in got:
-                by[s.id] = {"source": "model", "model": model, "provider": provider, "maker": maker}
-            new += got
-            dropped += dr
-        covered = {r for s in kept + new for r in s.rules}
-        missing = {r for r in changed if r not in covered}
-        if missing:                                          # last fallback only, and logged as such
-            tpl, _ = parse_scenarios({"scenarios": template_scenarios(m, prof, man, missing)}, m, read_tools)
-            for s in tpl:
-                by[s.id] = {"source": TEMPLATE_SOURCE, "model": None, "provider": None, "maker": None}
-            new += tpl
-            templates = len(tpl)
-            events.log("examiner.template_checks", order_id=ctx.order_id, rules=sorted(missing), written=templates)
-    taken = {s.id for s in kept}
-    for s in new:
-        src = by.get(s.id, {"source": "model", "model": model, "provider": provider, "maker": maker})
-        sid = s.id if s.id not in taken else f"{s.id}-{m.version}"
-        s.id = sid
+        def validate(d: Any, rid: str = rid) -> None:
+            g, dr = parse_rows(d, rid, m, man, skel)
+            if not g:
+                raise ValueError("no usable row: " + "; ".join(p for x in dr[:2] for p in x["problems"][:2])[:300])
+        try:
+            res = await C.model_json(svc, ctx, "examiner", ROW_SYSTEM, rule_user(m, rules[rid], man, skel),
+                                     validate=validate)
+        except StageFallback as e:
+            events.log("examiner.rule_fallback", order_id=ctx.order_id, rule=rid, reason=e.reason)
+            continue
+        calls += 1
+        got, dr = parse_rows(res.data, rid, m, man, skel)
+        dropped += dr
+        model, provider = res.model_id, res.provider
+        spec = svc.router(ctx.order.get("run_id") or "", ctx.product_id).registry.models.get(model)
+        maker = getattr(spec, "maker", None)
+        model_rows[rid] = got
+        for row in got:
+            by[f"{rid}:{row.id}"] = {"source": "model", "model": model, "provider": provider, "maker": maker}
+    derived = R.derived_rows(model_rows, m, man)
+    new: list[dict[str, Any]] = []
+    for rid, rows in model_rows.items():
+        for row in rows:
+            new.append({"id": f"s-{rid}-{row.id}", "rules": [rid], "row": row.model_dump(exclude_defaults=True),
+                        "_by": by[f"{rid}:{row.id}"]})
+    n_derived = 0
+    for rid, row in derived:
+        sc, _ = R.compile_row(row, rid, m, man, skel, sid=f"d-{rid}-{row.id}")
+        if sc is None:
+            continue
+        n_derived += 1
+        new.append({"id": f"d-{rid}-{row.id}", "rules": [rid], "row": row.model_dump(exclude_defaults=True),
+                    "_by": {"source": "derived", "from": by.get(f"{rid}:{row.id.split('-')[0]}", {}).get("model")}})
+    covered = {r for rec in kept + new for r in rec.get("rules") or []}
+    missing = {r for r in changed if r not in covered}
+    templates = 0
+    if missing:                                          # last fallback only, and logged as such
+        tpl, _ = parse_scenarios({"scenarios": template_scenarios(m, prof, man, missing)}, m, read_tools)
+        for s in tpl:
+            rec = s.model_dump(exclude_defaults=True)
+            rec["_by"] = {"source": TEMPLATE_SOURCE, "model": None, "provider": None, "maker": None}
+            new.append(rec)
+        templates = len(tpl)
+        events.log("examiner.template_checks", order_id=ctx.order_id, rules=sorted(missing), written=templates)
+    taken = {rec["id"] for rec in kept}
+    for rec in new:
+        sid = rec["id"] if rec["id"] not in taken else f"{rec['id']}-{m.version}"
+        rec["id"] = sid
         taken.add(sid)
-        rec = s.model_dump(exclude_defaults=True)
-        rec["_by"] = {**src, "mold_version": m.version}
-        C.write_json(hdir / f"{re.sub(r'[^A-Za-z0-9_.-]', '_', sid)}.json", rec)
-    allsc = kept + new
-    coverage = {r: sorted(s.id for s in allsc if r in s.rules) for r in sorted(rule_ids)}
+        rec["_by"] = {**rec.get("_by", {}), "mold_version": m.version}
+        C.write_json(hdir / f"{_safe_id(sid)}.json", rec)
+    allrec = kept + new
+    coverage = {r: sorted(x["id"] for x in allrec if r in (x.get("rules") or [])) for r in sorted(rule_ids)}
     uncovered = [r for r, ids in coverage.items() if not ids]
+    by_model = sum(len(v) for v in model_rows.values())
     C.write_json(checks.path / "coverage.json", {"mold_version": m.version, "rules": coverage,
                                                  "uncovered": uncovered})
     meta = {"mold_version": m.version, "mold": m.model_dump(by_alias=True, exclude_defaults=True),
             "last_model": model, "last_provider": provider, "last_maker": maker, "at": time.time(),
-            "dropped": dropped[:30], "kept": len(kept), "new": len(new), "batches": batches,
-            "by_model": len(new) - templates, "by_template": templates}
+            "dropped": dropped[:30], "kept": len(kept), "new": len(new), "batches": calls,
+            "by_model": by_model, "by_derived": n_derived, "by_template": templates,
+            "rules_with_model_rows": len(model_rows), "rules_changed": len(changed)}
     C.write_json(meta_p, meta)
     sha = await C.commit(svc, checks, ctx, "examining",
                          body=f"{len(new)} new, {len(kept)} kept, {len(uncovered)} rule(s) uncovered")
-    note = (f"holdouts: {len(new) - templates} by model ({model or 'none'}), {templates} by template, {len(kept)} kept, "
-            f"{len(dropped)} dropped, {len(uncovered)} rule(s) uncovered")
-    return StageResult("ok", {"checks_dir": str(checks.path), "holdouts": len(allsc),
-                              "by_model": len(new) - templates, "by_template": templates,
+    note = (f"holdouts: {by_model} rows by model ({model or 'none'}, {calls} calls, "
+            f"{len(model_rows)}/{len(changed)} rules), {n_derived} derived, {templates} by template, "
+            f"{len(kept)} kept, {len(dropped)} dropped, {len(uncovered)} rule(s) uncovered")
+    return StageResult("ok", {"checks_dir": str(checks.path), "holdouts": len(allrec),
+                              "by_model": by_model, "by_derived": n_derived, "by_template": templates,
                               "uncovered": uncovered[:30]}, note=note, commit_sha=sha)

@@ -298,7 +298,8 @@ def test_real_config_files_parse(monkeypatch):
     reg = load_registry()
     assert "grok-4.7" in reg.disabled and "grok-4.7" not in reg.models
     assert {"gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-4-hydrogen", "groq-examiner",
-            "nvidia-llama"} <= set(reg.models)
+            "or-qwen3.7-flash"} <= set(reg.models)
+    assert "nvidia-llama" in reg.disabled                       # HTTP 410 Gone in rehearsals 4-10
     assert "groq-fast" in reg.disabled                          # HTTP 404 in rehearsal 1
     assert reg.models["gemini-4-hydrogen"].tiers == []          # escalation target only
     pol = load_routing()

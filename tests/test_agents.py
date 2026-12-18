@@ -149,6 +149,18 @@ SCENARIOS = {"scenarios": [
                 "no_effects": ["voucher"], "cites": ["W1"]}},
     {"id": "s-bad", "rules": ["W1-visit"], "steps": [{"deliver": "no.such.kind"}]},
 ]}
+ROW_W1 = {"rows": [{"id": "1", "set": {"device.purchased_on": "2026-06-01", "device.device_id": "D1",
+                                       "claim.device_id": "D1"},
+                    "text": "My fridge makes a loud grinding noise since Monday.", "at": DAY_ISO,
+                    "status": "approved", "fx": [{"e": "book_visit"}], "no": ["voucher"], "cite": ["W1"]},
+                   {"id": "2", "set": {"nosuch.path": 1}, "text": "x"}]}    # unknown alias: dropped
+
+
+def examiner_script(messages):
+    """Rows for W1-visit only; every other rule gets nothing usable (-> template fallback)."""
+    return ROW_W1 if "FOR RULE W1-visit." in messages[-1]["content"] else {"rows": []}
+
+
 INTAKE = {"sum": "Handle appliance warranty claims.", "reqs": [{"id": "Q1", "t": "decide claims"}],
           "unk": [], "own": {"mara": ["rules", "handoff", "reports"], "ken": ["limits", "approvals"]},
           "qs": [{"p": "mara", "t": "rules", "q": "How do you decide a claim today?"}]}
@@ -302,7 +314,7 @@ def test_examiner_drops_invalid_scenarios():
 # ------------------------------------------------------------------ end to end (scripted models)
 async def _pipeline(make, ctx, pp, fail_calc=False):
     svc, sp = make({"intake": [INTAKE], "mold_writer": [scripted_mold()], "builder": builder_script(fail_calc),
-                    "examiner": [SCENARIOS]})
+                    "examiner": examiner_script})
     art = {"profile_path": str(pp)}
     results = {}
     for name, fn in (("discovering", run_discovery), ("molding", run_molding), ("planning", run_planning),
@@ -335,11 +347,13 @@ async def test_scripted_pipeline_builds_a_working_pack(env):
     assert (repo / "conversations" / "o1.jsonl").exists() and (repo / "requirements" / "requirements.md").exists()
     issues = json.loads((repo / "plan" / "issues.json").read_text())
     assert len(issues) == 3                                            # one per plan item, local issues
-    assert (checks / "holdouts" / "s-visit-1.json").exists() and not (checks / "holdouts" / "s-bad.json").exists()
-    by = json.loads((checks / "holdouts" / "s-visit-1.json").read_text())["_by"]
+    hd = checks / "holdouts"
+    assert (hd / "s-W1-visit-1.json").exists() and not (hd / "s-W1-visit-2.json").exists()
+    assert (hd / "d-W1-visit-1-dup.json").exists() and (hd / "d-W1-visit-1-inj.json").exists()
+    by = json.loads((hd / "s-W1-visit-1.json").read_text())["_by"]
     assert by["maker"] == "other"                                      # examiner maker != builder maker
     builder_text = "".join(m["content"] for st, msgs in sp.calls if st == "builder" for m in msgs)
-    assert "s-visit-1" not in builder_text and "claims_get_claim" not in builder_text   # no holdouts seen
+    assert "s-W1-visit" not in builder_text and "claims_get_claim" not in builder_text   # no holdouts seen
     log = __import__("subprocess").run(["git", "log", "--format=%s"], cwd=repo, capture_output=True, text=True).stdout
     assert "stage building" in log and "Refs #" in log and "stage molding" in log
     plan = json.loads((repo / "plan" / "plan.json").read_text())

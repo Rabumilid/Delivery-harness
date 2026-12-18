@@ -68,7 +68,9 @@ models:
     model: openai/gpt-oss-120b
     maker: openai                # explicit: independence is by maker
     tiers: [high]
-    capabilities: {json_mode: true, tool_calling: true, reasoning_effort: true, context_window: null}
+    # json_mode off: Groq's JSON mode rejects gpt-oss output with HTTP 400 "Failed to generate JSON";
+    # the prompt asks for JSON only and the router parses it tolerantly
+    capabilities: {json_mode: false, tool_calling: true, reasoning_effort: true, context_window: null}
     price_per_mtok: {input: 0.0, output: 0.0}
     rpm: 30
     tpm: 8000
@@ -90,6 +92,8 @@ models:
     tpm: 6000
     rpd: 14400
   nvidia-llama:
+    enabled: false
+    disabled_reason: "2026-12-18 rehearsals 4-10: HTTP 410 Gone on every call (meta/llama-3.3-70b-instruct retired on this endpoint)"
     provider: nvidia
     api: openai
     base_url_env: NVIDIA_BASE_URL
@@ -130,6 +134,16 @@ models:
     model: z-ai/glm-5.3-flash
     tiers: []
     capabilities: {json_mode: true, tool_calling: true, reasoning_effort: false, reasoning_required: true, context_window: 1048576}
+    price_per_mtok: {input: null, output: null}
+    rpm: 60
+  or-qwen3.7-flash:
+    provider: openrouter
+    api: openai
+    base_url_env: OPENROUTER_BASE_URL
+    key_env: OPENROUTER_API_KEY
+    model: qwen/qwen3.7-flash     # maker qwen: neither the builder's deepseek nor google
+    tiers: []
+    capabilities: {json_mode: true, tool_calling: true, reasoning_effort: false, context_window: 1000000}
     price_per_mtok: {input: null, output: null}
     rpm: 60
 # Sim Hours sandbox gateway models (SIMHOURS_MODEL_* env) are added automatically at load time.

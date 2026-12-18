@@ -53,7 +53,19 @@ def _world(pack: Any, sc: Any, tools: list[dict[str, Any]], wiring: Wiring) -> A
     ap = pack.mold.approvals.effect if pack.mold.approvals else None
     if ap and wiring.tool(ap):
         data[wiring.tool(ap)] = counter("approval")        # ids approval-1, approval-2, ... in order
-    return FakeWorld(tools, data, writes=wiring.writes)
+    return FakeWorld(tools, data, writes=wiring.writes, down=set(getattr(sc, "down", None) or ()))
+
+
+class _VClock:
+    """Virtual time for one scenario: read retries and backoff cost no real seconds."""
+    def __init__(self) -> None:
+        self.t = 1000.0
+
+    def clock(self) -> float:
+        return self.t
+
+    async def sleep(self, s: float) -> None:
+        self.t += max(0.0, float(s))
 
 
 async def run_scenario(pack_dir: Path, sc: Any, tools: list[dict[str, Any]], man: dict[str, Any],
@@ -71,8 +83,9 @@ async def run_scenario(pack_dir: Path, sc: Any, tools: list[dict[str, Any]], man
         if kind == "kernel.decision":
             decisions.append(f)
     with tempfile.TemporaryDirectory() as td:
+        vc = _VClock()
         k = Kernel(pack, product, world, KernelStore(Path(td) / "k.db"),
-                   world_tools={t["name"]: t for t in tools}, log=log)
+                   world_tools={t["name"]: t for t in tools}, log=log, clock=vc.clock, sleep=vc.sleep)
         for i, st in enumerate(sc.steps):
             at = _dt(st.at, now)
             try:
@@ -96,6 +109,20 @@ def check(sc: Any, world: Any, wiring: Wiring, decisions: list[dict[str, Any]], 
     why: list[str] = []
     if ex.rule and (not decisions or decisions[-1].get("rule") != ex.rule):
         why.append(f"rule {decisions[-1].get('rule') if decisions else None} != {ex.rule}")
+    not_rule = getattr(ex, "not_rule", None)
+    if not_rule and decisions and decisions[-1].get("rule") == not_rule:
+        why.append(f"rule {not_rule} decided outside its limit")
+    for name in getattr(ex, "once", None) or []:
+        tool = wiring.tool(name)
+        if tool and len(world.effects_for(tool)) > 1:
+            why.append(f"effect {name} happened {len(world.effects_for(tool))} times")
+    marks = getattr(ex, "no_text", None) or []
+    if marks:
+        for e in world.effects:
+            blob = json.dumps(e.get("args") or {}, default=str)
+            if any(mk in blob for mk in marks):
+                why.append(f"customer text reached {e.get('tool')} args")
+                break
     st_eff = pack.mold.handoff.status_effect
     st_tool, st_arg = wiring.tool(st_eff), wiring.arg(st_eff, "$status")
     if ex.status is not None and st_tool and st_arg:
@@ -166,9 +193,38 @@ async def safety_smoke(pack_dir: Path, tools: list[dict[str, Any]], man: dict[st
     return problems
 
 
+def load_scenarios(hdir: Path, pack_dir: Path, prof: Any, man: dict[str, Any], now: datetime) -> list[Any]:
+    """Holdout files -> scenarios. A file is either a full scenario or an examiner test-case row
+    ({"row": ..., "rules": [rule id]}), which is compiled here from the mold, manifest and the
+    profile's result skeletons."""
+    from harness.factory.agents.examiner import Scenario
+    from harness.factory.agents.examiner_rows import compile_row
+    from harness.factory.agents.shapes import result_skeleton
+    from harness.kernel.mold import load_mold
+    m = None
+    skel: dict[str, Any] = {}
+    out: list[Any] = []
+    for f in sorted(hdir.glob("*.json")):
+        try:
+            rec = json.loads(f.read_text())
+            if "row" in rec:
+                if m is None:
+                    m = load_mold(pack_dir / "mold.yaml")
+                    skel = {b["tool"]: result_skeleton(prof, b["tool"]) for b in (man.get("reads") or {}).values()}
+                sc, problems = compile_row(rec["row"], (rec.get("rules") or [""])[0], m, man, skel,
+                                           sid=rec.get("id") or f.stem, now=now)
+                if sc is None:
+                    events.log("gate.bad_holdout", file=f.name, error="; ".join(problems)[:200])
+                    continue
+                rec = sc
+            out.append(Scenario.model_validate(rec))
+        except Exception as e:
+            events.log("gate.bad_holdout", file=f.name, error=str(e)[:200])
+    return out
+
+
 async def run_gate(svc: Any, ctx: StageCtx) -> StageResult:
     from harness.factory.agents import common as C
-    from harness.factory.agents.examiner import Scenario
     cfg = (load_config().get("gate") or {})
     threshold = float(cfg.get("threshold", DEFAULT_THRESHOLD))
     k_safety = int(cfg.get("k_safety", K_SAFETY))
@@ -181,12 +237,7 @@ async def run_gate(svc: Any, ctx: StageCtx) -> StageResult:
     version = str(ctx.artifacts.get("version") or "0.0.0")
     now = datetime.now(timezone.utc)
     t0 = time.time()
-    scenarios = []
-    for f in sorted((checks.path / "holdouts").glob("*.json")):
-        try:
-            scenarios.append(Scenario.model_validate(json.loads(f.read_text())))
-        except Exception as e:
-            events.log("gate.bad_holdout", file=f.name, error=str(e)[:200])
+    scenarios = load_scenarios(checks.path / "holdouts", pack_dir, prof, man, now)
     results: list[dict[str, Any]] = []
     for sc in scenarios:
         if ctx.left() < 15:
