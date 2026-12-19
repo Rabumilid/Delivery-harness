@@ -605,6 +605,41 @@ def _bind_operands_to_rules(m: dict[str, Any], bind: dict[str, Any]) -> None:
             del args[a]
 
 
+def _merge_kinds(m: dict[str, Any]) -> None:
+    """One delivery kind listed several times (e.g. once per entity it touches): the kernel keeps
+    only the last, so merge them. The entity is read from the payload before anything is gathered,
+    so the kept entity_key is the first one that is a payload path; gather steps and text paths
+    are united."""
+    kinds = m.get("delivery_kinds")
+    if not isinstance(kinds, list):
+        return
+    out: dict[str, dict[str, Any]] = {}
+    order: list[str] = []
+    for k in kinds:
+        if not isinstance(k, dict) or not k.get("kind"):
+            continue
+        name = k["kind"]
+        if name not in out:
+            out[name] = dict(k)
+            order.append(name)
+            continue
+        cur = out[name]
+        if not str(cur.get("entity_key") or "").startswith("payload.") and \
+                str(k.get("entity_key") or "").startswith("payload."):
+            cur["entity_key"], cur["entity"] = k["entity_key"], k.get("entity") or cur.get("entity", "")
+        have = {g.get("as") for g in cur.get("gather") or [] if isinstance(g, dict)}
+        cur["gather"] = list(cur.get("gather") or []) + [g for g in k.get("gather") or []
+                                                         if isinstance(g, dict) and g.get("as") not in have]
+        cur["text"] = list(dict.fromkeys(list(cur.get("text") or []) + list(k.get("text") or [])))
+        if not cur.get("time") and k.get("time"):
+            cur["time"] = k["time"]
+    for name in order:
+        ek = str(out[name].get("entity_key") or "")
+        if ek and not ek.startswith("payload."):
+            out[name]["entity_key"] = ""        # unreadable before gather: the kernel's default (payload.id)
+    m["delivery_kinds"] = [out[n] for n in order] + [k for k in kinds if not (isinstance(k, dict) and k.get("kind"))]
+
+
 def coerce_mold_output(d: Any) -> Any:
     """In place and idempotent. Returns d."""
     if not isinstance(d, dict):
@@ -623,6 +658,7 @@ def coerce_mold_output(d: Any) -> Any:
             if k in m and m[k] in ("", [], False, "none", "null"):
                 del m[k]
         _role_names_to_effects(m)
+        _merge_kinds(m)
         _rule_arg_refs(m)
         if isinstance(d.get("bind"), dict):
             _bind_operands_to_rules(m, d["bind"])

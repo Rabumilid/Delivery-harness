@@ -348,3 +348,16 @@ def test_literal_with_a_colon_is_a_literal():
     assert _fix_hint("reason_code", "$literal:too_expensive", set(), {}) == "too_expensive"
     d = {"mold": {"rules": [{"id": "r1", "when": {}, "then": [{"effect": "c", "args": {"why": "$lit:member_request"}}]}]}}
     assert coerce_mold_output(d)["mold"]["rules"][0]["then"][0]["args"] == {"why": {"lit": "member_request"}}
+
+
+def test_a_kind_listed_once_per_entity_is_merged():
+    from harness.factory.agents.shapes import coerce_mold_output
+    g = lambda a: {"role": "lookup." + a, "args": {}, "as": a}
+    d = {"mold": {"rules": [], "delivery_kinds": [
+        {"kind": "t.created", "entity": "t", "entity_key": "payload.ticket_id", "gather": [g("ticket")], "text": ["ticket.text"]},
+        {"kind": "t.created", "entity": "c", "entity_key": "snap.ticket.customer_id", "gather": [g("customer")]},
+        {"kind": "t.created", "entity": "s", "entity_key": "snap.ticket.sub_id", "gather": [g("sub"), g("ticket")], "time": "ticket.at"}]}}
+    k = coerce_mold_output(d)["mold"]["delivery_kinds"]
+    assert len(k) == 1 and k[0]["entity_key"] == "payload.ticket_id"
+    assert [x["as"] for x in k[0]["gather"]] == ["ticket", "customer", "sub"]
+    assert k[0]["text"] == ["ticket.text"] and k[0]["time"] == "ticket.at"
