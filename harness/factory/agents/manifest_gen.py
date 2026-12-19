@@ -83,7 +83,7 @@ def _fix_hint(arg: str, src: Any, given: set[str], params: Any) -> Any:
     if not (isinstance(src, str) and src.startswith("$")):
         return src
     key = src[1:].strip("{}")
-    for pre in ("lit.", "literal.", "const.", "value."):
+    for pre in ("lit.", "literal.", "const.", "value.", "lit:", "literal:", "const:", "value:"):
         if key.startswith(pre):
             return _lit(key[len(pre):])
     for pre, to in (("snapshot.", "snap."), ("snap.", "snap."), ("payload.", "payload.")):

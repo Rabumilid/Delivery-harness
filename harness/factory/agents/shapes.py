@@ -544,6 +544,10 @@ def _rule_arg_refs(m: dict[str, Any]) -> None:
 
     def conv(v: str) -> Any:
         body = v[1:]
+        for pre in ("lit", "literal", "const", "value"):      # "$literal:x" / "$lit.x" = the literal x
+            for sep in (":", "."):
+                if body.startswith(pre + sep) and body[len(pre) + 1:]:
+                    return {"lit": body[len(pre) + 1:]}
         head, _, rest = body.partition(".")
         if rest and head in _REF_PREFIX:
             return {_REF_PREFIX[head]: rest}

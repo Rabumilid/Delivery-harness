@@ -340,3 +340,11 @@ def test_bind_to_a_fact_moves_into_the_rules_that_use_the_effect():
     assert rules[0]["then"][0]["args"] == {"reason_code": {"fact": "reason"}}
     assert rules[1]["then"][0]["args"] == {"reason_code": "x"}          # the rule's own value wins
     assert out["bind"] == {"cancel": {"sub": "$snap.sub.id"}}
+
+
+def test_literal_with_a_colon_is_a_literal():
+    from harness.factory.agents.manifest_gen import _fix_hint
+    from harness.factory.agents.shapes import coerce_mold_output
+    assert _fix_hint("reason_code", "$literal:too_expensive", set(), {}) == "too_expensive"
+    d = {"mold": {"rules": [{"id": "r1", "when": {}, "then": [{"effect": "c", "args": {"why": "$lit:member_request"}}]}]}}
+    assert coerce_mold_output(d)["mold"]["rules"][0]["then"][0]["args"] == {"why": {"lit": "member_request"}}
