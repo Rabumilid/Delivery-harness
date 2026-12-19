@@ -22,7 +22,21 @@ def schema_hash(mold: Mold) -> str:
 
 
 def _hit(text: str, words: list[str]) -> bool:
-    return any(w and w.lower() in text for w in words)
+    """A keyword hits when it appears as written, or (several words) when each of its words starts a
+    word of the text, in any order: "missing item" also hits "the items were missing"."""
+    toks: list[str] | None = None
+    for w in words:
+        w = (w or "").lower().strip()
+        if not w:
+            continue
+        if w in text:
+            return True
+        parts = re.findall(r"[a-z0-9']+", w)
+        if len(parts) > 1:
+            toks = toks if toks is not None else re.findall(r"[a-z0-9']+", text)
+            if all(any(t.startswith(p) for t in toks) for p in parts):
+                return True
+    return False
 
 
 def keyword_facts(mold: Mold, text: str) -> dict[str, Any]:

@@ -184,3 +184,10 @@ def test_enum_falls_back_to_other_when_nothing_matches():
     assert keyword_facts(m, "please skip") == {"intent": "skip"}
     assert keyword_facts(m, "hello there") == {"intent": "other"}
     assert keyword_facts(m, "") == {"intent": None}
+
+
+def test_multi_word_keyword_hits_in_any_order():
+    from harness.kernel.extract import _hit
+    assert _hit("the items were missing from my box", ["missing item"])
+    assert _hit("please skip", ["skip"])
+    assert not _hit("my item arrived", ["missing item"])

@@ -39,7 +39,9 @@ change_policy: {applies_by: entity_created_at|delivery_time}
 open_questions: [text]
 OPERANDS: {fact: f} {path: alias.field} {param: p} {var: v} {calc: c, key?: k} {days_between: [<op>, "now" or <op>]}
   ({calc: c} names a calc YOU declare in calcs; days_between / len / any / all / not are written directly,
-   e.g. {"days_between": [{"path": "x.date"}, "now"]}, {"any": [{"fact": "a"}, {"fact": "b"}]})
+   e.g. {"days_between": [{"path": "x.date"}, "now"]}, {"any": [{"fact": "a"}, {"fact": "b"}]};
+   days_between [A, B] = calendar days FROM A TO B (B minus A, negative when A is later): days SINCE a
+   past date = [date, "now"]; days UNTIL a future date = ["now", date])
   {len: <op>} {lit: value} {now: true}
   TIME (client's zone): {weekday: <op>} -> "mon".."sun"; {local_time: <op>} -> "HH:MM"; {local_date: <op>};
   {hours_between: [<op>, <op>]}; {cutoff: {date: <op>, days_before: <int or op>, at: "HH:MM"}} -> a time,

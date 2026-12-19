@@ -42,6 +42,9 @@ tool results from the READ RESULT PATHS (unset fields keep their sample values) 
 Write 1-3 rows for the TARGET RULE: one where it clearly decides, and where useful one just inside a
 limit. Compute amounts yourself in integer cents from the params and calc specs. Hand-off and ask are
 rule actions, not effects: expect them through "status" (the hand-off status) and "no" (money effects).
+Set EVERY path the target rule's conditions read in "set", even when the sample value looks right:
+a sample value can make an earlier rule decide instead. For date, time and cut-off conditions set both
+the date fields and "at" so the comparison falls clearly on the intended side.
 Never invent paths: use only the READ RESULT PATHS shown (list items as [0], [1]). JSON only, no prose."""
 
 
