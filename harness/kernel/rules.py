@@ -358,6 +358,12 @@ class Engine:
             elif "money" in a:
                 res = ctx.calc(a["calc"])
                 self._collect_cites(ctx, {"calc": a["calc"]})
+                if isinstance(res, int) and not isinstance(res, bool):    # one amount for the whole case
+                    res = {"lines": [{"line": "-", "amount": res}]}
+                elif isinstance(res, dict) and "lines" not in res and "amount" in res:
+                    res["lines"] = [{"line": str(res.get("line") or "-"), "amount": res["amount"],
+                                     **({"params": res["params"]} if res.get("params") else {})}]
+                    res.setdefault("total", res["amount"])          # same object: later refs see it
                 items = (res or {}).get("lines") if isinstance(res, dict) else None
                 if not items:
                     raise RuleError(f"money calc {a['calc']!r} returned no lines")

@@ -156,3 +156,15 @@ def test_get_path_accepts_dollar_and_snapshot_prefixes():
     assert get_path(snap, "$snap.ticket.text") == "hi"
     assert get_path(snap, "snapshot.ticket.text") == "hi"
     assert get_path(snap, "$payload.id") == "T1"
+
+
+@pytest.mark.parametrize("ret", [1500, {"amount": 1500}])
+def test_money_calc_may_return_one_amount(ret):
+    calcs = CalcRegistry()
+    calcs.register("waiver")(lambda c: ret)
+    p = _run(Engine(Mold.model_validate(MOLD), calcs, TEMPLATES))
+    assert [(e.action, e.line_id, e.params["amount"]) for e in p.effects if e.action == "waive"] \
+        == [("waive", "-", 1500)]
+    bad = CalcRegistry()
+    bad.register("waiver")(lambda c: 0)
+    assert _run(Engine(Mold.model_validate(MOLD), bad, TEMPLATES)).status == "with_person"
