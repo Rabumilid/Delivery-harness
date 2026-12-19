@@ -28,7 +28,8 @@ _DEADLINE_TEXT = re.compile(
 
 def unwrap(payload: Any) -> Any:
     """Pure version of the world envelope unwrap ({ok, data:{response}}): no side effects."""
-    if isinstance(payload, dict) and "ok" in payload and set(payload) <= {"ok", "data", "error", "grade"}:
+    if isinstance(payload, dict) and isinstance(payload.get("ok"), bool) and isinstance(payload.get("data"), dict):
+        # the envelope may gain fields (e.g. "scoring"); "ok" + a dict "data" is enough
         data = payload.get("data")
         if isinstance(data, dict) and "response" in data and \
                 set(data) <= {"status", "replayed", "response", "tool"}:

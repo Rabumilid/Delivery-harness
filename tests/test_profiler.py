@@ -337,3 +337,17 @@ def test_subscription_style_verbs_and_reversed_approval_names():
     assert not got["subs_skip_box"].irreversible and got["subs_swap_item"].roles == ["action.swap"]
     assert got["approvals_request"].roles == ["approval.request"] and not got["approvals_request"].money
     assert got["pack_list_boxes"].roles == ["search.pack_box"]
+
+
+def test_view_envelope_with_extra_fields_is_unwrapped():
+    import json
+    from pathlib import Path
+    from harness.factory.profile.view import parse_view
+    from harness.world import unwrap_envelope
+    env = {"ok": True, "data": {"scenario": {"id": "s1", "instruction_md": "Handle `ticket.created` deliveries."},
+                                "personas": [{"id": "p1", "display_name": "Ann · Ops", "role": "ops"}]},
+           "error": None, "grade": None, "scoring": {"metric": "x"}}
+    v = parse_view(env)
+    assert v.scenario_id == "s1" and [p.id for p in v.personas] == ["p1"]
+    assert unwrap_envelope("t", env)["scenario"]["id"] == "s1"
+    assert unwrap_envelope("t", {"ok": "yes", "data": 1}) == {"ok": "yes", "data": 1}

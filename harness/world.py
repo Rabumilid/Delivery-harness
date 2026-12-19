@@ -158,8 +158,8 @@ class WorldClient:
 def unwrap_envelope(tool: str, payload: Any) -> Any:
     """Sim Hours worlds answer {ok, data: {status, replayed, response, tool}, error, grade}.
     ok=false -> WorldError; ok=true -> data["response"] when present, else data."""
-    if not (isinstance(payload, dict) and "ok" in payload and ("data" in payload or "error" in payload)
-            and set(payload) <= {"ok", "data", "error", "grade"}):
+    if not (isinstance(payload, dict) and isinstance(payload.get("ok"), bool)
+            and ("data" in payload or "error" in payload)):     # extra envelope fields (e.g. "scoring") allowed
         return payload
     if payload.get("grade"):
         events.log("world_grade", tool=tool, grade=payload["grade"])
