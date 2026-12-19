@@ -375,3 +375,56 @@ def test_rules_cap_without_a_path_keeps_the_frames():
     fr = {"mold": {"rules": []}, "caps": {"credit": {"path": "sub.price"}}}
     out = merge(fr, {"rules": [], "caps": {"credit": {"line": "$entity"}}})
     assert out["caps"]["credit"] == {"path": "sub.price"}
+
+
+def _d79(props, required, text_args=(), hint=None, effect="credit"):
+    import json
+    from pathlib import Path
+
+    from harness.factory.agents.manifest_gen import build_manifest
+    from harness.factory.profile.models import WorldProfile
+    from harness.kernel.mold import Mold
+    raw = json.loads(Path("tests/fixtures/worlds/boxdesk/profile/world_profile.json").read_text())
+    t = next(t for t in raw["tools"] if t["name"] == "credits_issue")
+    t["input_schema"] = {"type": "object", "properties": {"customer_id": {"type": "string"},
+                                                         "amount_cents": {"type": "integer"}, **props},
+                         "required": ["customer_id", "amount_cents", *required]}
+    t["required"], t["text_args"] = t["input_schema"]["required"], list(text_args)
+    prof = WorldProfile.model_validate(raw)
+    m = Mold.model_validate({"version": "1.0.0", "rules": [],
+                             "effects": {effect: {"role": "money.issue", "money": True}},
+                             "delivery_kinds": [{"kind": "ticket.created", "entity": "customer",
+                                                 "entity_key": "payload.customer_id"}]})
+    man, issues = build_manifest(m, prof, hint or {}, {effect: "$snap.account.left"})
+    return man["bindings"][effect]["args"], issues
+
+
+def test_d79_unbound_descriptive_arg_gets_a_marked_default():
+    args, issues = _d79({"reason_code": {"type": "string"}}, ["reason_code"])
+    assert args["reason_code"] == "credit"
+    assert [i for i in issues if not i.startswith("warn:")] == []
+    assert any(i.startswith("warn: default: effect credit: required argument reason_code") for i in issues)
+    # a free-text arg on a money effect never gets $body (the kernel renders none there)
+    args, issues = _d79({"reason": {"type": "string"}}, ["reason"], text_args=["reason"])
+    assert args["reason"] == "credit"
+    # the one enum value naming the effect; otherwise left unbound (blocking), never invented
+    args, _ = _d79({"reason_code": {"type": "string", "enum": ["goodwill", "credit_missing", "x"]}},
+                   ["reason_code"])
+    assert args["reason_code"] == "credit_missing"
+    args, issues = _d79({"reason_code": {"type": "string", "enum": ["goodwill", "late"]}}, ["reason_code"])
+    assert "reason_code" not in args and any("cannot bind required argument reason_code" in i for i in issues)
+    args, issues = _d79({"reason_code": {"type": "string", "pattern": "^[A-Z]{3}$"}}, ["reason_code"])
+    assert "reason_code" not in args
+    # not descriptive, or optional: no default
+    args, issues = _d79({"channel": {"type": "string"}}, ["channel"])
+    assert "channel" not in args and not any(i.startswith("warn: default") for i in issues)
+    args, issues = _d79({"reason_code": {"type": "string"}}, [])
+    assert "reason_code" not in args
+    # ... also when the mold writer bound it to $body (rehearsal 19: the guard refused every credit)
+    args, issues = _d79({"reason_code": {"type": "string"}}, ["reason_code"],
+                        hint={"credit": {"reason_code": "$body"}})
+    assert args["reason_code"] == "credit" and any(i.startswith("warn: default") for i in issues)
+    # the mold writer's own binding otherwise wins
+    args, issues = _d79({"reason_code": {"type": "string"}}, ["reason_code"],
+                        hint={"credit": {"reason_code": "$lit.goodwill"}})
+    assert args["reason_code"] == "goodwill" and not any(i.startswith("warn: default") for i in issues)
