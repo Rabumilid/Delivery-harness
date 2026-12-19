@@ -186,3 +186,11 @@ def test_handoff_keeps_the_rules_own_note_and_reply_but_nothing_else():
     assert [e.action for e in p.effects] == ["note", "set_status", "reply"]
     assert p.effects[0].params["body"] == "Fraud flag: to the risk team."
     assert p.status == "with_person" and not any(e.action == "waive" for e in p.effects)
+
+
+def test_validator_flags_unknown_action_shapes():
+    """Rehearsal 25: {calc, key} written as an action only failed at delivery time."""
+    from harness.kernel.mold import validate_mold
+    m = Mold.model_validate({"version": "1", "rules": [{"id": "r7", "kind": "k", "source": "s",
+                                                        "then": [{"calc": "x", "key": "y"}, {"reply": "t"}]}]})
+    assert any(i.startswith("rule r7: then has an unknown action ['calc', 'key']") for i in validate_mold(m))

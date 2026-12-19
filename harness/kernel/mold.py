@@ -200,6 +200,9 @@ def _walk_refs(o: Any, refs: dict[str, set[str]]) -> None:
             _walk_refs(v, refs)
 
 
+ACTION_KEYS = {"handoff", "reply", "note", "status", "money", "effect"}    # what the engine can run
+
+
 def validate_mold(m: Mold, *, calc_names: set[str] | None = None,
                   template_names: set[str] | None = None,
                   profile_roles: set[str] | None = None) -> list[str]:
@@ -217,6 +220,12 @@ def validate_mold(m: Mold, *, calc_names: set[str] | None = None,
             issues.append(f"rule {r.id}: needs a source, or default: true with a reason")
         if not r.then:
             issues.append(f"rule {r.id}: no actions")
+        for where, acts in (("then", r.then), ("on_unavailable", getattr(r, "on_unavailable", None) or [])):
+            for a in acts:
+                if not isinstance(a, dict) or not (set(a) & ACTION_KEYS):
+                    issues.append(f"rule {r.id}: {where} has an unknown action "
+                                  f"{sorted(a) if isinstance(a, dict) else a!r} (use one of "
+                                  f"{', '.join(sorted(ACTION_KEYS))})")
     for f in m.facts:
         if f.type == "enum" and not f.values:
             issues.append(f"fact {f.name}: enum without values")
