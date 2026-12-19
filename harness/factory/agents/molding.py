@@ -149,8 +149,27 @@ def _validate_scalars(mold_dict: dict[str, Any], rounds: int = 3) -> Mold:
     return Mold.model_validate(mold_dict)
 
 
+def _declare_world_webhooks(d: dict[str, Any], prof: Any) -> None:
+    """Webhooks the world says it sends are declared (approval decisions go to the approval handler,
+    others are recorded) so a frame does not fail on a missing declaration."""
+    m = d.get("mold")
+    if not isinstance(m, dict):
+        return
+    hooks = m.setdefault("webhooks", []) if isinstance(m.get("webhooks", []), list) else None
+    if hooks is None:
+        return
+    have = {w.get("type") for w in hooks if isinstance(w, dict)}
+    for k in getattr(getattr(prof, "view", None), "kinds", []) or []:
+        if getattr(k, "channel", "") == "webhook" and k.name not in have:
+            approval = "approv" in k.name and isinstance(m.get("approvals"), dict)
+            hooks.append({"type": k.name, "handler": "approval_decided" if approval else "record_only"})
+            if approval and not m["approvals"].get("decision_event"):
+                m["approvals"]["decision_event"] = k.name
+
+
 def _evaluate(d: dict[str, Any], prof) -> tuple[Mold | None, dict[str, Any], list[str]]:
     coerce_mold_output(d)
+    _declare_world_webhooks(d, prof)
     notes = fix_near_names(d["mold"]) if isinstance(d.get("mold"), dict) else []
     mold_dict = d.get("mold") or {}
     try:

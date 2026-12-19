@@ -109,7 +109,8 @@ def is_rules_issue(i: str) -> bool:
 def is_arg_issue(i: str) -> bool:
     """An unbound tool argument: the rules section may still pass it ({effect, args}), so the frame
     does not fail on it; the full mold is checked again after the rules are written."""
-    return "cannot bind required argument" in i or ("required argument" in i and "is not bound" in i)
+    return "cannot bind required argument" in i or ("required argument" in i and "is not bound" in i) \
+        or "needs caps." in i or "has no cap path" in i
 
 
 def is_job_issue(i: str) -> bool:

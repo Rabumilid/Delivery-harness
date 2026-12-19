@@ -1,5 +1,7 @@
+# secrets and local state never enter the image
 .env
 .env.*
+!.env.example
 .venv
 var
 events.jsonl
@@ -9,6 +11,8 @@ events.jsonl
 .pytest_cache
 .git
 notes/payload_samples
-conversations
-docs/game-turn-205.html
+notes/view.json
+notes/world_tools.json
 notes/interview-prep.md
+conversations/run1-backup
+docs/game-turn-205.html

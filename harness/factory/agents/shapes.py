@@ -446,6 +446,39 @@ def _drop_unused_keywordless_facts(m: dict[str, Any]) -> None:
         m["facts"] = out
 
 
+def _role_names_to_effects(m: dict[str, Any]) -> None:
+    """hand-off / replies / approvals name an EFFECT; a model often writes the role ("message.note").
+    When exactly one effect has that role, use its name."""
+    effs = m["effects"] if isinstance(m.get("effects"), dict) else {}
+    for n, e in effs.items():                        # "a.x,b.y" (several roles): the first one
+        if isinstance(e, dict) and isinstance(e.get("role"), str) and "," in e["role"]:
+            e["role"] = e["role"].split(",")[0].strip()
+    by_role: dict[str, list[str]] = {}
+    for n, e in effs.items():
+        if isinstance(e, dict) and e.get("role"):
+            by_role.setdefault(str(e["role"]), []).append(n)
+    for sec, keys in (("handoff", ("note_effect", "status_effect")), ("replies", ("effect",)),
+                      ("approvals", ("effect",))):
+        d = m.get(sec)
+        if not isinstance(d, dict):
+            continue
+        for k in keys:
+            v = d.get(k)
+            if isinstance(v, dict) and isinstance(v.get("role"), str):     # inline effect definition
+                v = v["role"]
+                d[k] = v
+            if not isinstance(v, str) or v in effs:
+                continue
+            if len(by_role.get(v, [])) == 1:
+                d[k] = by_role[v][0]
+            elif "." in v and not by_role.get(v):                       # a role with no effect yet
+                name = re.sub(r"[^a-z0-9_]", "_", v.lower())
+                effs = m.setdefault("effects", effs) if isinstance(m.get("effects"), dict) else m.setdefault("effects", {})
+                effs.setdefault(name, {"role": v, "money": False})
+                by_role[v] = [name]
+                d[k] = name
+
+
 def _calc_inputs_and_sources(m: dict[str, Any]) -> None:
     """Calc inputs written as {name, type} objects become names. A rule or param without a source is
     marked as a default with a reason (visible in the mold and the review notes) instead of failing
@@ -509,6 +542,10 @@ def coerce_mold_output(d: Any) -> Any:
         d.update({"mold": inner, "bind": inner.pop("bind", {}) or {}, "caps": inner.pop("caps", {}) or {}})
     if isinstance(d.get("mold"), dict):
         m = d["mold"] = _operator_calls(_unflow(d["mold"]))
+        for k in OBJECT_SECTIONS:      # "", [], false where an object (or nothing) is meant
+            if k in m and m[k] in ("", [], False, "none", "null"):
+                del m[k]
+        _role_names_to_effects(m)
         for k in OBJECT_SECTIONS:      # a one-item list where one object is meant
             if isinstance(m.get(k), list) and len(m[k]) == 1 and isinstance(m[k][0], dict):
                 m[k] = m[k][0]

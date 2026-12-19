@@ -44,8 +44,9 @@ def test_handoff_expectation_becomes_status():
 
 
 def test_mold_without_wrapper_and_flow_strings():
-    d = coerce_mold_output({"version": "1.0.0", "rules": [{"then": ["{reply: done}"]}], "bind": {"a": 1}})
-    assert d == {"mold": {"version": "1.0.0", "rules": [{"then": [{"reply": "done"}]}]},
+    d = coerce_mold_output({"version": "1.0.0", "rules": [{"then": ["{reply: done}"], "source": "p.s0"}],
+                            "bind": {"a": 1}})
+    assert d == {"mold": {"version": "1.0.0", "rules": [{"then": [{"reply": "done"}], "source": "p.s0"}]},
                  "bind": {"a": 1}, "caps": {}}
     assert coerce_mold_output(d) == d        # idempotent
 
@@ -303,3 +304,13 @@ def test_cap_picks_the_snapshot_path_among_values():
     from harness.factory.agents.manifest_gen import _cap_path
     assert _cap_path({"line": "$payload.line", "amount": "$snap.sub.price"}) == "sub.price"
     assert _cap_path({"path": "sub.price", "{line}": "sub.id"}) == "sub.price"
+
+
+def test_role_names_become_effect_names_and_empty_sections_drop():
+    d = coerce_mold_output({"mold": {
+        "effects": {"add_note": {"role": "message.note"}, "reply": {"role": "message.reply"}},
+        "handoff": {"note_effect": "message.note", "status": "with_person"},
+        "replies": {"effect": "message.reply"}, "approvals": "", "rules": [{"id": "a"}]}})
+    m = d["mold"]
+    assert m["handoff"]["note_effect"] == "add_note" and m["replies"]["effect"] == "reply"
+    assert "approvals" not in m
