@@ -88,6 +88,12 @@ def is_rules_issue(i: str) -> bool:
     return any(w in i for w in words)
 
 
+def is_arg_issue(i: str) -> bool:
+    """An unbound tool argument: the rules section may still pass it ({effect, args}), so the frame
+    does not fail on it; the full mold is checked again after the rules are written."""
+    return "cannot bind required argument" in i or ("required argument" in i and "is not bound" in i)
+
+
 def is_job_issue(i: str) -> bool:
     return "(schedule)" in i or i.startswith("schedule job")
 
@@ -110,7 +116,8 @@ async def write_sectioned(ask: Ask, evaluate: Evaluate, user: str, log_ctx: dict
     def frame_check(fr: dict[str, Any]) -> tuple[Any, dict[str, Any], list[str]]:
         probe = merge(fr, {"rules": placeholder_rules(fr["mold"], "probe")})
         mold, man, issues = evaluate(probe)
-        return mold, man, [i for i in issues if not is_rules_issue(i) or i.startswith("schema")]
+        return mold, man, [i for i in issues if (not is_rules_issue(i) or i.startswith("schema"))
+                           and not is_arg_issue(i)]
 
     ans = await ask(FRAME_TASK, user)
     report["calls"] += 1

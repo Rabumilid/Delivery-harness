@@ -234,3 +234,21 @@ def test_flat_dotted_bind_keys_are_nested():
     assert d["bind"] == {"skip": {"ship_date": "$snap.sub.next", "sub_id": "$snap.sub.id"}, "post": {"channel": "#x"}}
     from harness.factory.agents.manifest_gen import _fix_hint
     assert _fix_hint("subject", "Credit for $snap.customer.id", set(), {}) is None
+
+
+def test_decision_event_spelling_matches_the_webhook():
+    d = coerce_mold_output({"mold": {
+        "effects": {"ask": {"role": "approval.request"}},
+        "approvals": {"effect": "ask", "param": "limit", "decision_event": "approval_decided"},
+        "webhooks": [{"type": "approval.decided", "handler": "approval_decided"}], "rules": [{"id": "a"}]}})
+    assert d["mold"]["approvals"]["decision_event"] == "approval.decided"
+    d = coerce_mold_output({"mold": {"effects": {"ask": {"role": "approval.request"}},
+                                     "approvals": {"effect": "ask", "decision_event": "ap.done"}, "rules": [{"id": "a"}]}})
+    assert {"type": "ap.done", "handler": "approval_decided"} in d["mold"]["webhooks"]
+
+
+def test_unbound_args_do_not_fail_the_frame():
+    from harness.factory.agents.molding_sections import is_arg_issue
+    assert is_arg_issue("effect x: cannot bind required argument a of t; give bind.x.a (a $source or a literal)")
+    assert is_arg_issue("effect x: required argument a of t is not bound")
+    assert not is_arg_issue("effect x: role y is not offered by any world write tool")

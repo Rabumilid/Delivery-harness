@@ -408,6 +408,27 @@ def _approval_effect(m: dict[str, Any]) -> None:
     for n in asks:
         if isinstance(effs[n], dict):
             effs[n]["money"] = False                      # asking moves no money
+    _decision_event(m, ap)
+
+
+def _norm(s: Any) -> str:
+    return re.sub(r"[^a-z0-9]", "", str(s).lower())
+
+
+def _decision_event(m: dict[str, Any], ap: dict[str, Any]) -> None:
+    """approvals.decision_event must name a declared webhook: match spelling variants
+    (approval_decided ~ approval.decided) or declare it."""
+    ev = ap.get("decision_event")
+    if not isinstance(ev, str) or not ev:
+        return
+    hooks = [w for w in m.get("webhooks") or [] if isinstance(w, dict)]
+    if any(w.get("type") == ev for w in hooks):
+        return
+    same = next((w for w in hooks if _norm(w.get("type")) == _norm(ev)), None)
+    if same is not None:
+        ap["decision_event"] = same["type"]
+        return
+    m.setdefault("webhooks", []).append({"type": ev, "handler": "approval_decided"})
 
 
 def _drop_unused_keywordless_facts(m: dict[str, Any]) -> None:
