@@ -16,6 +16,15 @@ _TZ_PHRASES = {
     r"\bUS Mountain\b|\bMountain Time\b|\bAmerica/Denver\b": "America/Denver",
     r"\bUS Pacific\b|\bPacific Time\b|\bAmerica/Los_Angeles\b": "America/Los_Angeles",
     r"\bUTC\b|\bGMT\b": "UTC",
+    r"\bIrish time\b|\bIreland time\b|\bDublin time\b": "Europe/Dublin",
+    r"\bUK time\b|\bBritish time\b|\bLondon time\b|\bBST\b": "Europe/London",
+    r"\bCentral European (?:Summer )?Time\b|\bCES?T\b": "Europe/Berlin",
+    r"\bEastern European (?:Summer )?Time\b|\bEES?T\b": "Europe/Athens",
+    r"\bEast Africa(?:n)? Time\b|\bEAT\b|\bAddis(?: Ababa)? time\b": "Africa/Addis_Ababa",
+    r"\bIndia(?:n)? (?:Standard )?time\b": "Asia/Kolkata",
+    r"\bJapan(?:ese)? (?:Standard )?time\b|\bJST\b": "Asia/Tokyo",
+    r"\bSingapore time\b|\bSGT\b": "Asia/Singapore",
+    r"\bSydney time\b|\bAEST\b|\bAEDT\b": "Australia/Sydney",
 }
 _IANA = re.compile(r"\b(?:Africa|America|Asia|Atlantic|Australia|Europe|Indian|Pacific)/[A-Z][A-Za-z_]+\b")
 _KIND = re.compile(r"`?\b([a-z][a-z0-9_]*\.[a-z][a-z0-9_]*)\b`?")

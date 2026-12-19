@@ -198,6 +198,16 @@ async def write_sectioned(ask: Ask, evaluate: Evaluate, user: str, log_ctx: dict
         except Exception as e:
             events.log("molding.rules_repair_unavailable", **log_ctx, reason=str(e)[:200])
     if _blocking(issues):
+        # (a0) an effect the world tool cannot be wired for: its rules become marked hand-offs (same
+        # conditions, so the case still goes to a person, not to a later rule) and the effect leaves
+        # the table; everything else ships
+        d0 = demote_unbindable(frame, rules, _blocking(issues))
+        if d0 is not None:
+            m0, man0, i0 = evaluate(d0[0])
+            if m0 is not None and not _blocking(i0):
+                data, mold, man, issues, rules = d0[0], m0, man0, i0 + d0[2], d0[1]
+                report["rules_default"] = f"hand-off (unbindable effect): {d0[3]}"
+    if _blocking(issues):
         # (a) drop the rules named in blocking issues, if what remains is clean
         names = {n for i in _blocking(issues) for n in re.findall(r"'([^']+)'", i)}
         bad = {r.get("id") for r in rules.get("rules") or [] if isinstance(r, dict)
@@ -226,3 +236,42 @@ async def write_sectioned(ask: Ask, evaluate: Evaluate, user: str, log_ctx: dict
     if report["jobs_dropped"]:
         issues = [("warn: " + i) if is_job_issue(i) and not i.startswith("warn:") else i for i in issues]
     return data, mold, man, issues, report
+
+
+_EFFECT_ISSUE = re.compile(r"^(?:money )?effect (\S+?):? (?:cannot bind|required argument|needs caps|has no cap)")
+
+
+def demote_unbindable(frame: dict[str, Any], rules: dict[str, Any], blocking: list[str]
+                      ) -> tuple[dict[str, Any], dict[str, Any], list[str], list[str]] | None:
+    """Effects named in unbound-argument / cap issues (never reply, note, status or approval effects):
+    rules using them keep their id, kind, priority and conditions but hand off; the effect, its bind
+    and caps leave the mold. Returns (data, rules, warn notes, demoted rule ids) or None."""
+    fm = frame.get("mold") or {}
+    structural = {str((fm.get("replies") or {}).get("effect") or ""),
+                  str((fm.get("handoff") or {}).get("note_effect") or ""),
+                  str((fm.get("handoff") or {}).get("status_effect") or ""),
+                  str((fm.get("approvals") or {}).get("effect") or "")} - {""}
+    bad = {m.group(1) for i in blocking if (m := _EFFECT_ISSUE.match(i))} - structural
+    if not bad:
+        return None
+    f2 = copy.deepcopy(frame)
+    r2 = copy.deepcopy(rules)
+    for e in bad:
+        for holder in (f2, r2, f2.get("mold") or {}, r2.get("mold") or {}):
+            for key in ("effects", "bind", "caps"):
+                if isinstance(holder.get(key), dict):
+                    holder[key].pop(e, None)
+    demoted: list[str] = []
+    for r in r2.get("rules") or []:
+        if not isinstance(r, dict):
+            continue
+        txt = json.dumps({k: r.get(k) for k in ("then", "on_unavailable")})
+        hit = sorted(e for e in bad if f'"{e}"' in txt)
+        if hit:
+            r["then"] = [{"handoff": f"{r.get('summary') or r.get('id')}: not automated in this version "
+                                     f"(cannot wire {', '.join(hit)})"}]
+            r.pop("on_unavailable", None)
+            demoted.append(str(r.get("id")))
+    notes = [f"warn: default: effect {e} dropped (its world tool cannot be wired: an argument has no "
+             f"source); rules using it hand off: {', '.join(demoted) or 'none'}" for e in sorted(bad)]
+    return merge(f2, r2), r2, notes, demoted

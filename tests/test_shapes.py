@@ -452,3 +452,28 @@ def test_half_wired_delivery_kinds_are_fixed():
     ok = {"delivery_kinds": [{"kind": "k", "entity": "t", "entity_key": "payload.ref",
                               "gather": [{"role": "lookup.t", "args": {"id": "$payload.ref"}, "as": "t"}]}]}
     assert fix_kind_paths(ok, {("t", "ref")}) == [] and ok["delivery_kinds"][0]["gather"][0]["args"] == {"id": "$payload.ref"}
+
+
+def test_unbindable_effect_demotes_only_its_rules():
+    """Rehearsal 21: one swap effect with unbindable args failed the whole mold (safe pack)."""
+    from harness.factory.agents.molding_sections import demote_unbindable
+    frame = {"mold": {"effects": {"swap": {"role": "action.swap"}, "skip": {"role": "action.skip"},
+                                  "reply": {"role": "message.reply"}},
+                      "replies": {"effect": "reply"}, "handoff": {"note_effect": "note"}},
+             "bind": {"swap": {"sku": "$x"}}, "caps": {}}
+    rules = {"rules": [
+        {"id": "r1", "kind": "k", "priority": 1, "when": {"fact": "f", "eq": "swap"},
+         "then": [{"effect": "swap"}, {"reply": "swapped"}], "summary": "swap a meal"},
+        {"id": "r2", "kind": "k", "priority": 2, "then": [{"effect": "skip"}, {"reply": "skipped"}]}]}
+    issues = ["effect swap: cannot bind required argument sku_out of subs_swap; give bind.swap.sku_out",
+              "effect swap: required argument sku_in of subs_swap is not bound",
+              "effect reply: cannot bind required argument x of r"]          # structural: never dropped
+    data, r2, notes, demoted = demote_unbindable(frame, rules, issues)
+    assert demoted == ["r1"] and "swap" not in data["mold"]["effects"] and "swap" not in data["bind"]
+    assert "reply" in data["mold"]["effects"] and "skip" in data["mold"]["effects"]
+    r1 = data["mold"]["rules"][0]
+    assert r1["when"] == {"fact": "f", "eq": "swap"} and list(r1["then"][0]) == ["handoff"]
+    assert data["mold"]["rules"][1]["then"] == [{"effect": "skip"}, {"reply": "skipped"}]
+    assert notes and notes[0].startswith("warn: default: effect swap dropped")
+    assert frame["mold"]["effects"].get("swap") and rules["rules"][0]["then"][0] == {"effect": "swap"}
+    assert demote_unbindable(frame, rules, ["rule r9 cites nothing"]) is None

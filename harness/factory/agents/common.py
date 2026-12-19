@@ -186,7 +186,7 @@ def tools_compact(prof: WorldProfile, access: str | None = None) -> str:
         flags = [f for f, on in (("money", t.money), ("irreversible", t.irreversible)) if on]
         rows.append(f"{t.name}({', '.join(_arg_types(t))}) {t.access} roles={','.join(t.roles)}"
                     + (f" [{' '.join(flags)}]" if flags else "")
-                    + (f" - {clip(t.description, 110)}" if t.description else ""))
+                    + (f" - {clip(t.description, 240)}" if t.description else ""))
     return "\n".join(rows)
 
 

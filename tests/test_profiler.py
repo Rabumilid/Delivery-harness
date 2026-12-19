@@ -351,3 +351,10 @@ def test_view_envelope_with_extra_fields_is_unwrapped():
     assert v.scenario_id == "s1" and [p.id for p in v.personas] == ["p1"]
     assert unwrap_envelope("t", env)["scenario"]["id"] == "s1"
     assert unwrap_envelope("t", {"ok": "yes", "data": 1}) == {"ok": "yes", "data": 1}
+
+
+def test_regional_timezone_phrases():
+    from harness.factory.profile.view import find_timezone
+    assert find_timezone("Sunday 18:00 Irish time. Shift Monday 07:00 Irish time").value == "Europe/Dublin"
+    assert find_timezone("all times are UK time").value == "Europe/London"
+    assert find_timezone("no zone here").value == "unknown"
