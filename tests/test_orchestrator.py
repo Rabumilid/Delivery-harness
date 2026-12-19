@@ -289,3 +289,37 @@ async def test_kernel_server_process_serves_a_pack(isolated_env, tmp_path):
         assert r["served_by_version"] == "1.0.0"
     finally:
         versions.stop("prod-k", "1.0.0")
+
+
+async def test_fallback_release_commits_the_pack(env, monkeypatch):
+    """mark_build_complete rejects commit_sha 'unknown': a fallback release commits the released
+    pack under release/<version>/ and returns that commit's sha (no push with FACTORY_PUSH=0)."""
+    import subprocess
+    from harness.factory import gitprovider
+    from harness.factory.orchestrator import _release_commit
+    repo = env / "repo"
+    repo.mkdir()
+    ident = gitprovider.Identity("bot", "bot@localhost")
+    git = ["git", "-C", str(repo), "-c", "user.name=bot", "-c", "user.email=bot@localhost"]
+    subprocess.run(["git", "init", "-q", "-b", "main", str(repo)], check=True)
+    (repo / "mold.yaml").write_text("version: 1\n")
+    subprocess.run(git + ["add", "-A"], check=True)
+    subprocess.run(git + ["commit", "-q", "-m", "init"], check=True)
+    first = subprocess.run(git + ["rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    pack = env / "pack"
+    (pack / "pack").mkdir(parents=True)
+    (pack / "pack" / "manifest.yaml").write_text("effects: {}\n")
+    (pack / "__pycache__").mkdir()
+    monkeypatch.setattr(gitprovider, "make_provider", lambda: gitprovider.PlainGitProvider(None, ident))
+    monkeypatch.setenv("FACTORY_PUSH", "0")
+    row = {"order_id": "o1", "artifacts": {"repo_dir": str(repo), "repo_url": "https://x/r",
+                                           "commit_sha": first}}
+    url, sha = await _release_commit(row, pack, "1.0.0", "kernel safe pack")
+    assert url == "https://x/r" and sha and sha != first
+    assert (repo / "release" / "1.0.0" / "pack" / "manifest.yaml").exists()
+    assert not (repo / "release" / "1.0.0" / "__pycache__").exists()
+    head = subprocess.run(git + ["rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    assert head == sha
+    # no repo: the artifacts' values come back unchanged, nothing raised
+    assert await _release_commit({"order_id": "o2", "artifacts": {"commit_sha": "abc"}},
+                                 pack, "1.0.0", "x") == ("", "abc")
