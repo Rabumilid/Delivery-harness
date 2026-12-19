@@ -37,7 +37,9 @@ FRAME_TASK = (
 RULES_TASK = (
     "\nTHIS CALL: write the RULES and CALCS only, against the FRAME below (fixed: do not repeat it). "
     'Output {"rules": [...], "calcs": [...], "facts": [only NEW facts], "params": [only NEW params], '
-    '"derive": {only NEW derived values}}. Every kind in the frame needs rules ending in a catch-all; '
+    '"derive": {only NEW derived values}, "bind": {effect: {tool argument: source}} only for arguments '
+    'still unbound, "caps": {money effect: snapshot path} only if missing}. Every kind in the frame needs '
+    'rules ending in a catch-all; '
     "use only names defined in the frame or added here. When a kind's customer text can ask for "
     "different things, define (or reuse) an enum fact such as intent with keywords for each request type "
     "plus an 'other' value, and put {fact: intent, eq: <type>} in the when of every rule that changes "
@@ -46,7 +48,11 @@ RULES_TASK = (
 
 def _section(d: Any, keys: tuple[str, ...]) -> dict[str, Any]:
     src = d.get("mold") if isinstance(d, dict) and isinstance(d.get("mold"), dict) else d
-    return {k: copy.deepcopy(src[k]) for k in keys if isinstance(src, dict) and k in src}
+    out = {k: copy.deepcopy(src[k]) for k in keys if isinstance(src, dict) and k in src}
+    for k in keys:                                  # bind/caps usually sit next to "mold"
+        if k not in out and isinstance(d, dict) and k in d:
+            out[k] = copy.deepcopy(d[k])
+    return out
 
 
 def frame_of(d: dict[str, Any]) -> dict[str, Any]:
@@ -71,6 +77,18 @@ def merge(frame: dict[str, Any], rules: dict[str, Any]) -> dict[str, Any]:
         m[k] = kept + [x for n, x in new.items() if n not in have]
     if isinstance(rules.get("derive"), dict):
         m["derive"] = {**(m.get("derive") or {}), **{k: v for k, v in rules["derive"].items() if k not in (m.get("derive") or {})}}
+    from harness.factory.agents.shapes import _nest_flat
+    for k in ("bind", "caps"):                     # the rules call may bind args / give caps it needs
+        add = rules.get(k)
+        if not isinstance(add, dict) or not add:
+            continue
+        cur = _nest_flat(out.get(k) or {}) if k == "bind" else dict(out.get(k) or {})
+        for name, v in (_nest_flat(add) if k == "bind" else add).items():
+            if k == "bind" and isinstance(v, dict) and isinstance(cur.get(name), dict):
+                cur[name] = {**cur[name], **v}
+            else:
+                cur[name] = v
+        out[k] = cur
     return out
 
 
@@ -148,9 +166,13 @@ async def write_sectioned(ask: Ask, evaluate: Evaluate, user: str, log_ctx: dict
     # ---- RULES (answers that hold a whole mold count: keep only rules/calcs/additions) ---------
     frame_yaml = yaml.safe_dump(frame["mold"], sort_keys=False, allow_unicode=True)[:14000]
     ruser = user + "\nFRAME (fixed):\n" + frame_yaml
+    _, _, probe_issues = evaluate(merge(frame, {"rules": placeholder_rules(frame["mold"], "probe")}))
+    unbound = sorted({i for i in probe_issues if "cannot bind required argument" in i or "needs caps." in i})
+    if unbound:     # the rules pass them in {effect, args} (or bind / caps in this answer)
+        ruser += "\nSTILL UNBOUND (pass them in rule actions, or give bind/caps):\n- " + "\n- ".join(unbound[:20])
     rules: dict[str, Any] = {}
     try:
-        rules = _section(await ask(RULES_TASK, ruser), RULE_KEYS + ADDABLE + ("derive",))
+        rules = _section(await ask(RULES_TASK, ruser), RULE_KEYS + ADDABLE + ("derive", "bind", "caps"))
         report["calls"] += 1
     except Exception as e:
         events.log("molding.rules_unavailable", **log_ctx, reason=str(e)[:200])
@@ -161,7 +183,7 @@ async def write_sectioned(ask: Ask, evaluate: Evaluate, user: str, log_ctx: dict
                "\nISSUES (fix all, keep everything else; a name you use must be defined):\n- "
                + "\n- ".join(_blocking(issues)[:30]))
         try:
-            r2 = _section(await ask(RULES_TASK, fix), RULE_KEYS + ADDABLE + ("derive",))
+            r2 = _section(await ask(RULES_TASK, fix), RULE_KEYS + ADDABLE + ("derive", "bind", "caps"))
             report["calls"] += 1
             d2 = merge(frame, r2)
             m2, man2, i2 = evaluate(d2)

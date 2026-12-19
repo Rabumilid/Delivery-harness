@@ -280,3 +280,14 @@ def test_change_order_inherits_live_bindings(tmp_path):
         "gone": {"tool": "u", "args": {"a": "$entity"}}}}))
     b = _inherit_bind(tmp_path, {"skip": {"date": "$snap.sub.other"}}, {"effects": {"skip": {}, "new": {}}})
     assert b == {"skip": {"date": "$snap.sub.other", "id": "$entity"}}
+
+
+def test_rules_section_may_add_bind_and_caps():
+    from harness.factory.agents.molding_sections import _section, merge, RULE_KEYS, ADDABLE
+    frame = {"mold": {"effects": {}}, "bind": {"credit": {"customer_id": "$snap.c.id"}}, "caps": {}}
+    ans = {"rules": [{"id": "a"}], "bind": {"credit.reason_code": "missing_item", "post": {"channel": "#x"}},
+           "caps": {"credit": "sub.price"}}
+    out = merge(frame, _section(ans, RULE_KEYS + ADDABLE + ("derive", "bind", "caps")))
+    assert out["bind"] == {"credit": {"customer_id": "$snap.c.id", "reason_code": "missing_item"},
+                           "post": {"channel": "#x"}}
+    assert out["caps"] == {"credit": "sub.price"} and out["mold"]["rules"] == [{"id": "a"}]
