@@ -69,7 +69,7 @@ def _fix_hint(arg: str, src: Any, given: set[str], params: Any) -> Any:
     """A model-written source the kernel cannot read ($param.x, $snapshot.x, ${x}, $lit.x) is mapped to
     one it can, or dropped (None) so the default sources apply."""
     if isinstance(src, dict):                     # {"literal": v} / {"path": p} / {"param": x}
-        if len(src) == 1 and next(iter(src)) in ("literal", "value", "const", "constant"):
+        if len(src) == 1 and next(iter(src)) in ("lit", "literal", "value", "const", "constant", "string"):
             return next(iter(src.values()))
         if isinstance(src.get("path"), str):
             return _fix_hint(arg, "$snap." + src["path"].removeprefix("snap."), given, params)
@@ -105,7 +105,10 @@ def _fix_hint(arg: str, src: Any, given: set[str], params: Any) -> Any:
 def _cap_path(v: Any) -> str:
     """caps.<effect> as a plain snapshot path ("$snap.x.y", {"path": "x.y"} -> "x.y")."""
     if isinstance(v, dict):
-        v = v.get("path") or v.get("cap") or next((x for x in v.values() if isinstance(x, str)), "")
+        found = v.get("path") or v.get("cap") or next((x for x in v.values() if isinstance(x, str)), "")
+        if not found:                              # nested: {"max_cents": {"path": ...}}
+            found = next((p for x in v.values() if isinstance(x, dict) and (p := _cap_path(x))), "")
+        v = found
     if not isinstance(v, str):
         return ""
     v = v.strip()
