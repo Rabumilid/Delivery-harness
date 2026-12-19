@@ -25,11 +25,18 @@ from harness.factory.orchestrator import StageCtx, StageResult
 from harness.factory.profile.models import Persona, WorldProfile
 
 TOPIC_HINTS: list[tuple[tuple[str, ...], list[str]]] = [
+    # first match wins: specific roles before the broad finance / support / operations words
+    (("account manager", "key account", "office", "corporate", "business account", "b2b", "wholesale",
+      "partner", "enterprise"),
+     ["customer_types", "limits", "exceptions", "replies"]),
+    (("kitchen", "warehouse", "fulfil", "packing", "production", "logistic", "dispatch", "shipping",
+      "inventory", "stock"),
+     ["cutoffs", "safety", "reports", "exceptions"]),
     (("financ", "account", "billing", "payment", "controller", "treasur", "cfo"),
      ["limits", "approvals", "fees", "money_flow", "repeats"]),
     (("it", "tech", "system", "engineer", "platform", "developer", "integration", "data"),
      ["systems", "errors", "retries", "webhooks", "quirks"]),
-    (("lead", "support", "agent", "team", "service", "desk", "coordinator", "specialist"),
+    (("lead", "support", "agent", "team", "service", "desk", "coordinator", "specialist", "care"),
      ["rules", "replies", "exceptions", "handoff"]),
     (("owner", "founder", "head", "director", "ceo", "chief", "manager", "operations"),
      ["success", "handoff", "changes", "reports"]),
