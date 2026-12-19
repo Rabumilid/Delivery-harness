@@ -148,3 +148,11 @@ def test_get_path_accepts_snap_prefix_and_indexes():
     assert get_path(snap, "snap.sub.items[1].sku") == "B"
     assert get_path(snap, "sub.items.0.sku") == "A"
     assert get_path(snap, "sub.items[5].sku") is None
+
+
+def test_get_path_accepts_dollar_and_snapshot_prefixes():
+    from harness.kernel.rules import get_path
+    snap = {"ticket": {"text": "hi"}, "payload": {"id": "T1"}}
+    assert get_path(snap, "$snap.ticket.text") == "hi"
+    assert get_path(snap, "snapshot.ticket.text") == "hi"
+    assert get_path(snap, "$payload.id") == "T1"

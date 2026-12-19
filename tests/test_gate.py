@@ -146,3 +146,25 @@ def test_calc_mutants_change_the_code():
     src = "def f(a, b):\n    if a <= b:\n        return min(a - 1, b)\n    return 2\n"
     ms = calc_mutants(src)
     assert {m.kind for m in ms} == {"boundary_flip", "constant", "drop_deduction", "min_max"}
+
+
+def test_duplicate_check_compares_with_one_delivery():
+    from collections import Counter
+    from types import SimpleNamespace as NS
+    from harness.factory.gate import Wiring, check
+    wiring = Wiring({"bindings": {"note": {"tool": "desk_note", "args": {}}}, "tools": {}})
+
+    class W:
+        def __init__(self, n_first, n_final):
+            self.effects = [{"tool": "desk_note", "args": {}} for _ in range(n_final)]
+            self.first_counts = Counter({"desk_note": n_first})
+
+        def effects_for(self, tool, **m):
+            return [e for e in self.effects if e["tool"] == tool]
+    ex = NS(rule=None, once=["note"], no_text=[], status=None, effects=[], no_effects=[], cites=[])
+    sc = NS(expect=ex, id="s")
+    pack = NS(mold=NS(handoff=NS(status_effect="set_status")))
+    ok_two, why_two = check(sc, W(2, 2), wiring, [], pack, [])      # one plan writes two notes
+    assert not any("happened" in w for w in why_two)
+    _, why_dup = check(sc, W(1, 2), wiring, [], pack, [])            # the re-send added one
+    assert any("happened 2 times" in w for w in why_dup)

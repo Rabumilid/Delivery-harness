@@ -1,5 +1,5 @@
 """Print the OpenRouter key's spend and remaining credit (no secret values). Exit 2 if the
-remaining credit is below the floor (default 2.50 USD: tonight's paid testing must stop)."""
+remaining credit is below the floor (default 2.00 USD: paid testing must stop)."""
 from __future__ import annotations
 
 import asyncio
@@ -13,7 +13,7 @@ from harness import config  # noqa: E402,F401  (loads .env)
 
 async def main() -> int:
     from harness.factory.models.openrouter import key_usage
-    floor = float(sys.argv[1]) if len(sys.argv) > 1 else 2.50
+    floor = float(sys.argv[1]) if len(sys.argv) > 1 else 2.00
     d = await key_usage()
     data = d.get("data", d) if isinstance(d, dict) else {}
     usage, limit = data.get("usage"), data.get("limit")

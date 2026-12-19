@@ -102,6 +102,10 @@ def _ordered(left: Any, right: Any, tz: Any) -> tuple[Any, Any]:
 
 def get_path(obj: Any, path: str) -> Any:
     cur = obj
+    if path.startswith("$") and "." in path:   # "$snap.x" / "$payload.x": a model-written source prefix
+        path = path[1:]
+    if path.startswith("snapshot."):
+        path = "snap." + path[9:]
     if path.startswith("snap."):            # "snap.<alias>.<field>" = "<alias>.<field>"
         path = path[5:]
     if isinstance(obj, dict) and path in obj:          # a flat dotted key ({"a.b": 1})

@@ -6,6 +6,8 @@ The verdict (with reasons) is stored only in the checks store (gate/<version>-<i
 the builder gets failed rule ids, never scenario content. Mutation testing comes in S6."""
 from __future__ import annotations
 
+from collections import Counter
+
 import json
 import shutil
 import tempfile
@@ -98,6 +100,8 @@ async def run_scenario(pack_dir: Path, sc: Any, tools: list[dict[str, Any]], man
                                     {"type": st.webhook, "timestamp": at.isoformat(), "data": st.data})
             except Exception as e:      # the kernel must never raise; that alone is a failure
                 return False, [f"step {i} raised {type(e).__name__}"]
+            if i == 0:                  # what one delivery does: a re-send / duplicate may add nothing
+                world.first_counts = Counter(e["tool"] for e in world.effects)
     return check(sc, world, wiring, decisions, pack, tools)
 
 
@@ -112,10 +116,15 @@ def check(sc: Any, world: Any, wiring: Wiring, decisions: list[dict[str, Any]], 
     not_rule = getattr(ex, "not_rule", None)
     if not_rule and decisions and decisions[-1].get("rule") == not_rule:
         why.append(f"rule {not_rule} decided outside its limit")
+    base = getattr(world, "first_counts", None)
     for name in getattr(ex, "once", None) or []:
         tool = wiring.tool(name)
-        if tool and len(world.effects_for(tool)) > 1:
-            why.append(f"effect {name} happened {len(world.effects_for(tool))} times")
+        if not tool:
+            continue
+        n = len(world.effects_for(tool))
+        limit = max(1, base.get(tool, 0)) if base is not None else 1   # one plan may write a tool twice
+        if n > limit:
+            why.append(f"effect {name} happened {n} times (one delivery: {limit})")
     marks = getattr(ex, "no_text", None) or []
     if marks:
         for e in world.effects:
