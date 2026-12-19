@@ -271,6 +271,7 @@ class Orchestrator:
                         "safe_ok": bool(res.outputs.get("safe_ok")),
                         "kernel_ok": bool(res.outputs.get("kernel_ok")),
                         "overall": float(res.outputs.get("overall") or 0.0),
+                        "baseline": res.outputs.get("baseline"),
                         "pass_rate": float(res.outputs.get("pass_rate") or 0.0),
                         "iteration": row["iteration"]}
                 row["candidates"].append(cand)
@@ -316,7 +317,9 @@ class Orchestrator:
                         reason: str) -> dict[str, Any]:
         # D80 (owner decision): the highest-scoring generated version whose gate runs kept every kernel
         # guarantee; else the best one that passed every examiner safety check; else the safe pack
-        held = [c for c in row["candidates"] if c.get("kernel_ok") and c.get("pack_dir")]
+        # ... and only when it beats the safe pack on the same checks (unmeasured bar: not eligible)
+        held = [c for c in row["candidates"] if c.get("kernel_ok") and c.get("pack_dir")
+                and c.get("baseline") is not None and c.get("overall", 0.0) > float(c["baseline"])]
         held.sort(key=lambda c: (c.get("overall", 0.0), c.get("safe_ok", False), c["pass_rate"], c["iteration"]))
         safe = [c for c in row["candidates"] if c.get("safe_ok") and c.get("pack_dir")]
         safe.sort(key=lambda c: (c["pass_rate"], c["iteration"]))

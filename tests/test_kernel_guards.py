@@ -209,5 +209,6 @@ def test_entity_falls_back_to_the_delivery_convention():
     k = object.__new__(Kernel)
     assert k._entity(NS(entity_key="", entity="ticket"), {"order_id": "O-2", "ticket_id": "T-2"}) == "T-2"
     assert k._entity(NS(entity_key="", entity="ticket"), {"id": "X"}) == "X"
-    assert k._entity(NS(entity_key="payload.ref", entity="ticket"), {"ticket_id": "T-2"}) == ""
+    assert k._entity(NS(entity_key="payload.ref", entity="ticket"), {"ref": "R", "ticket_id": "T-2"}) == "R"
+    assert k._entity(NS(entity_key="payload.ticket.id", entity="ticket"), {"ticket_id": "T-2"}) == "T-2"
     assert k._entity(NS(entity_key="", entity=""), {"ticket_id": "T-2"}) == ""

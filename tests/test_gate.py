@@ -174,6 +174,7 @@ async def test_kernel_ok_only_when_the_kernel_never_had_to_step_in(env):
     run, tmp = env
     r = await run(GOOD)
     assert r.outputs["kernel_ok"] is True and r.outputs["overall"] == 1.0
+    assert r.outputs["baseline"] is not None and r.outputs["baseline"] < 1.0
     calcs = tmp / "pack-src" / "pack" / "calcs.py"
     src = calcs.read_text()
     calcs.write_text(src.replace("amt = min(", "amt = 1 // 0 + min("))        # crash -> safe hand-off

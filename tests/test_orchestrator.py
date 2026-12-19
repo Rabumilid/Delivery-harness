@@ -330,11 +330,28 @@ async def test_never_green_releases_best_generated_version_whose_kernel_guards_h
     an examiner safety check failed; a higher score with a guard violation is never picked."""
     clock = Clock()
     f = Fakes(clock, gate_plan=[
-        {"verdict": "fail", "safe_ok": True, "kernel_ok": True, "overall": 0.5, "pass_rate": 0.5},
-        {"verdict": "fail", "safe_ok": False, "kernel_ok": True, "overall": 0.8, "pass_rate": 0.85},
-        {"verdict": "fail", "safe_ok": False, "kernel_ok": False, "overall": 0.95, "pass_rate": 0.95}])
+        {"verdict": "fail", "safe_ok": True, "kernel_ok": True, "overall": 0.5, "baseline": 0.2, "pass_rate": 0.5},
+        {"verdict": "fail", "safe_ok": False, "kernel_ok": True, "overall": 0.8, "baseline": 0.2, "pass_rate": 0.85},
+        {"verdict": "fail", "safe_ok": False, "kernel_ok": False, "overall": 0.95, "baseline": 0.2, "pass_rate": 0.95}])
     orch, _ = make(f, clock, workroot=env / "w")
     row = await orch.run_order(order())
     kind, pack, version, notes = f.deployed[-1]
     assert kind == "fallback" and version == "1.0.1" and "best generated version (80% of checks" in notes
     assert "not all safety checks" in row["artifacts"]["fallback"]["release"]
+
+
+
+async def test_generated_version_must_beat_the_safe_pack(env):
+    """Rehearsal 23: a kernel-safe 12% version (every delivery rejected) was released."""
+    clock = Clock()
+    made = []
+    f = Fakes(clock, gate_plan=[
+        {"verdict": "fail", "safe_ok": False, "kernel_ok": True, "overall": 0.12, "baseline": 0.2, "pass_rate": 0.0},
+        {"verdict": "fail", "safe_ok": False, "kernel_ok": True, "overall": 0.6, "baseline": None, "pass_rate": 0.6}])
+
+    def safe(ctx):
+        made.append(1)
+        return env / "safe"
+    orch, _ = make(f, clock, workroot=env / "w", safe_pack=safe)
+    await orch.run_order(order())
+    assert made and f.deployed[-1][1] == str(env / "safe")        # neither qualifies: the safe pack

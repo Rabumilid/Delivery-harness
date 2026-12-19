@@ -732,6 +732,14 @@ def fix_kind_paths(m: dict[str, Any], fields: set[tuple[str, str]]) -> list[str]
         if not isinstance(k, dict):
             continue
         ent = str(k.get("entity") or "")
+        nested = {f"payload.{ent}.id", f"payload.{ent}.{ent}_id", f"$payload.{ent}.id"} if ent else set()
+        if k.get("entity_key") in nested:          # deliveries carry flat ids: payload.<entity>_id
+            notes.append(f"warn: kind {k.get('kind')}: entity_key {k['entity_key']} -> payload.{ent}_id")
+            k["entity_key"] = f"payload.{ent}_id"
+        for g in k.get("gather") or []:
+            for a, src in list(((g or {}).get("args") or {}).items()) if isinstance(g, dict) else []:
+                if isinstance(src, str) and src in nested:
+                    g["args"][a] = f"$payload.{ent}_id"
         if ent and not k.get("entity_key"):
             k["entity_key"] = f"payload.{ent}_id"
             notes.append(f"warn: kind {k.get('kind')}: entity_key defaulted to payload.{ent}_id")

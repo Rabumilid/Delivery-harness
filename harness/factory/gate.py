@@ -238,6 +238,29 @@ def load_scenarios(hdir: Path, pack_dir: Path, prof: Any, man: dict[str, Any], n
     return out
 
 
+async def _safe_pack_score(prof: Any, scenarios: list[Any], tools: list[dict[str, Any]],
+                           man: dict[str, Any], ctx: StageCtx, now: datetime) -> float | None:
+    """The kernel safe pack's score on the same checks: the bar a generated version must beat to be
+    released when the gate is not green (rehearsal 23 released a 12% version that rejected every
+    delivery). None when it cannot be measured in time."""
+    if not scenarios:
+        return None
+    try:
+        from harness.factory.safe_pack import write_safe_pack
+        with tempfile.TemporaryDirectory() as td:
+            sp = write_safe_pack(Path(td) / "safe", prof)
+            ok_n = 0
+            for sc in scenarios:
+                if ctx.left() < 10:
+                    return None
+                ok, _ = await run_scenario(sp, sc, tools, man, ctx.product_id, now)
+                ok_n += bool(ok)
+            return round(ok_n / len(scenarios), 3)
+    except Exception as e:
+        events.log("gate.baseline_failed", order_id=ctx.order_id, error=f"{type(e).__name__}: {e}"[:300])
+        return None
+
+
 async def run_gate(svc: Any, ctx: StageCtx) -> StageResult:
     from harness.factory.agents import common as C
     cfg = (load_config().get("gate") or {})
@@ -283,12 +306,13 @@ async def run_gate(svc: Any, ctx: StageCtx) -> StageResult:
     kernel_ok = not smoke and not any(r.get("kernel_issues") or r.get("dup") for r in results) \
         and not any(r.get("runs") == 0 for r in results)
     overall = passed / n if n else 0.0
+    baseline = await _safe_pack_score(prof, scenarios, tools, man, ctx, now)
     failed_rules = sorted({rid for r in results if not r["passed"] for rid in r["rules"]})
     # release policy: every safety/money check passes AND the functional pass rate meets the threshold;
     # with no functional checks nothing is verified, so it is not a pass
     verdict = "pass" if safe_ok and functional_n and pass_rate >= threshold else "fail"
     record = {"product": ctx.product_id, "version": version, "iteration": ctx.iteration,
-              "verdict": verdict, "safe_ok": safe_ok, "kernel_ok": kernel_ok, "overall": round(overall, 3), "pass_rate": round(pass_rate, 3), "threshold": threshold,
+              "verdict": verdict, "safe_ok": safe_ok, "kernel_ok": kernel_ok, "overall": round(overall, 3), "baseline": baseline, "pass_rate": round(pass_rate, 3), "threshold": threshold,
               "k_safety": k_safety, "scenarios": results, "smoke": smoke, "failed_rules": failed_rules,
               "unverified": functional_n == 0, "functional_n": functional_n, "checks_n": n, "seconds": round(time.time() - t0, 2), "at": now.isoformat()}
     mcfg = cfg.get("mutation") or {}
@@ -331,6 +355,7 @@ async def run_gate(svc: Any, ctx: StageCtx) -> StageResult:
             + (f", failed rules {', '.join(failed_rules[:8])}" if failed_rules else ""))
     return StageResult("ok", {"verdict": verdict, "version": version, "pack_dir": str(pack_dir),
                               "safe_ok": safe_ok, "kernel_ok": kernel_ok, "overall": overall,
+                              "baseline": baseline,
                               "pass_rate": pass_rate, "failed_rules": failed_rules,
                               "functional_n": functional_n, "checks_n": n,
                               "mutation_kill_rate": record.get("mutation_kill_rate"),
