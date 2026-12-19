@@ -48,6 +48,7 @@ class ViewInfo(BaseModel):
     components: list[dict[str, str]] = Field(default_factory=list)
     timing: Timing = Field(default_factory=Timing)
     kinds: list[KindRef] = Field(default_factory=list)
+    payload_fields: list[str] = Field(default_factory=list)   # delivery payload keys the brief names
 
 
 class ToolProfile(BaseModel):

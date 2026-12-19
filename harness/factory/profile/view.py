@@ -55,6 +55,16 @@ def _sentence(text: str, start: int, end: int) -> str:
     return " ".join(text[a:b + 1].split())[:300]
 
 
+def find_payload_fields(text: str) -> list[str]:
+    """Backticked keys right after the word 'payload' ("payload `ticket_id`, `order_id`")."""
+    out: list[str] = []
+    for m in re.finditer(r"\bpayload\b", text, re.I):
+        for k in re.findall(r"`([a-z][a-z0-9_]{0,40})`", text[m.end():m.end() + 120].split(")")[0]):
+            if k not in out:
+                out.append(k)
+    return out
+
+
 def find_timezone(text: str) -> Sourced:
     found: dict[str, str] = {}
     for pat, zone in _TZ_PHRASES.items():
@@ -136,4 +146,4 @@ def parse_view(view: Any, tool_names: set[str] | None = None) -> ViewInfo:
                   for c in v.get("components") or [] if isinstance(c, dict)]
     return ViewInfo(scenario_id=scen.get("id") or UNKNOWN, title=scen.get("title") or "",
                     brief=brief, personas=personas, components=components, timing=timing,
-                    kinds=find_kinds(brief, tool_names or set()))
+                    kinds=find_kinds(brief, tool_names or set()), payload_fields=find_payload_fields(brief))

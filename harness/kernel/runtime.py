@@ -178,6 +178,7 @@ class Kernel:
         entity = self._entity(kdef, payload)
         if not entity:
             return {"status": "rejected", "summary": f"{kdef.kind} without {kdef.entity_key or 'an id'}"}
+        payload = _with_entity(payload, kdef.entity_key, entity)
         async with self._lock(entity):
             memo = self.store.memo_get(self.product, entity)
             if memo and memo["state"] in ("done", "waiting_approval"):
@@ -476,3 +477,20 @@ class Kernel:
                             vtime=now.isoformat())
         self.store.retry_done(self.product, entity, "dead")
         self.log("kernel.gave_up", product=self.product, entity=entity, handed_off=ok)
+
+
+def _with_entity(payload: dict[str, Any], entity_key: str, entity: str) -> dict[str, Any]:
+    """The mold's own entity key always resolves: when the delivery carried the id under another name
+    (found by the <entity>_id / id convention), a copy of the payload gets it under the mold's key too,
+    so gather args and bindings that read that path see the id."""
+    if not entity_key.startswith("payload.") or get_path({"payload": payload}, entity_key) not in (None, ""):
+        return payload
+    parts = entity_key[len("payload."):].split(".")
+    out = dict(payload)
+    cur = out
+    for part in parts[:-1]:
+        nxt = cur.get(part)
+        cur[part] = dict(nxt) if isinstance(nxt, dict) else {}
+        cur = cur[part]
+    cur[parts[-1]] = entity
+    return out

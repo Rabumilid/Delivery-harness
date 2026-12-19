@@ -212,3 +212,15 @@ def test_entity_falls_back_to_the_delivery_convention():
     assert k._entity(NS(entity_key="payload.ref", entity="ticket"), {"ref": "R", "ticket_id": "T-2"}) == "R"
     assert k._entity(NS(entity_key="payload.ticket.id", entity="ticket"), {"ticket_id": "T-2"}) == "T-2"
     assert k._entity(NS(entity_key="", entity=""), {"ticket_id": "T-2"}) == ""
+
+
+def test_the_molds_entity_key_always_resolves():
+    """Rehearsal 24: entity_key payload.id, gather "$id", bindings $payload.id; deliveries carry ticket_id."""
+    from harness.kernel.gather import _arg_value
+    from harness.kernel.runtime import _with_entity
+    p = _with_entity({"ticket_id": "T1", "order_id": "O1"}, "payload.id", "T1")
+    assert p == {"ticket_id": "T1", "order_id": "O1", "id": "T1"}
+    assert _with_entity({"ticket_id": "T1"}, "payload.ticket.id", "T1")["ticket"] == {"id": "T1"}
+    same = {"id": "X"}
+    assert _with_entity(same, "payload.id", "X") is same
+    assert _arg_value("$id", {"payload": p}) == "T1" and _arg_value("$payload.order_id", {"payload": p}) == "O1"

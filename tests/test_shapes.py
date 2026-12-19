@@ -477,3 +477,22 @@ def test_unbindable_effect_demotes_only_its_rules():
     assert notes and notes[0].startswith("warn: default: effect swap dropped")
     assert frame["mold"]["effects"].get("swap") and rules["rules"][0]["then"][0] == {"effect": "swap"}
     assert demote_unbindable(frame, rules, ["rule r9 cites nothing"]) is None
+
+
+def test_payload_text_and_time_are_read_from_the_record():
+    from harness.factory.agents.shapes import fix_kind_paths
+    from harness.factory.profile.view import find_payload_fields
+    assert find_payload_fields("Tickets arrive as `ticket.created` (payload `ticket_id`, `order_id`), and") \
+        == ["ticket_id", "order_id"]
+    m = {"delivery_kinds": [{"kind": "ticket.created", "entity": "ticket", "entity_key": "payload.ticket_id",
+                             "gather": [{"role": "lookup.ticket", "args": {"ticket_id": "$payload.ticket_id"},
+                                         "as": "ticket"}],
+                             "text": ["payload.text"], "time": "payload.created_at"}]}
+    fields = {("ticket", "text"), ("ticket", "created_at")}
+    notes = fix_kind_paths(m, fields, ["ticket_id", "order_id"])
+    k = m["delivery_kinds"][0]
+    assert k["text"] == ["ticket.text"] and k["time"] == "ticket.created_at" and len(notes) == 2
+    m2 = {"delivery_kinds": [{"kind": "k", "entity": "ticket", "entity_key": "payload.ticket_id", "gather": [
+        {"role": "lookup.ticket", "args": {}, "as": "ticket"}], "text": ["payload.text"]}]}
+    fix_kind_paths(m2, fields, ["ticket_id", "text"])          # the payload carries text: unchanged
+    assert m2["delivery_kinds"][0]["text"] == ["payload.text"]

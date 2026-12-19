@@ -29,6 +29,8 @@ def _arg_value(src: Any, snap: dict[str, Any]) -> Any:
         return (snap.get("payload") or {}).get(src[1:])
     if isinstance(src, str) and src.startswith("$") and "." in src:     # "$payload.id" = "payload.id"
         src = src[1:]
+    elif isinstance(src, str) and src.startswith("$") and src[1:] in (snap.get("payload") or {}):
+        return (snap.get("payload") or {})[src[1:]]                     # "$id" = payload.id
     if isinstance(src, str) and src.startswith("snapshot."):
         src = "snap." + src[9:]
     if isinstance(src, str) and src.startswith("snap."):

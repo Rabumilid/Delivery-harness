@@ -109,6 +109,12 @@ def _user_prompt(ctx: StageCtx, prof, base: Mold | None, repo_dir: Path) -> str:
                                                   sort_keys=False)]
     parts += ["KINDS OF WORK:", C.kinds_compact(prof), "TOOLS (name(arg*:type) access roles):",
               C.tools_compact(prof), "SNAPSHOT FIELDS (entity.path:type):", C.fields_compact(prof),
+              "DELIVERY PAYLOAD FIELDS: " + (", ".join(prof.view.payload_fields) + " (entity_key must be "
+                                             "payload.<one of these>; everything else comes from gathered records)"
+                                             if prof.view.payload_fields else
+                                             "not stated; by convention payload.<entity>_id only (entity_key "
+                                             "payload.<entity>_id; text, times and all other fields come from "
+                                             "gathered records)"),
               "PERSONAS:", C.personas_compact(prof),
               f"TIMEZONE: {prof.view.timing.timezone.value}"]
     return "\n".join(parts)
@@ -172,7 +178,8 @@ def _evaluate(d: dict[str, Any], prof) -> tuple[Mold | None, dict[str, Any], lis
     _declare_world_webhooks(d, prof)
     notes = fix_near_names(d["mold"]) if isinstance(d.get("mold"), dict) else []
     if isinstance(d.get("mold"), dict):
-        notes += fix_kind_paths(d["mold"], {(f.entity, f.path) for f in getattr(prof, "schema_map", []) or []})
+        notes += fix_kind_paths(d["mold"], {(f.entity, f.path) for f in getattr(prof, "schema_map", []) or []},
+                                list(getattr(getattr(prof, "view", None), "payload_fields", []) or []))
     mold_dict = d.get("mold") or {}
     try:
         m0 = _validate_scalars(mold_dict)

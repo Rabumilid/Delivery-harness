@@ -719,7 +719,8 @@ def coerce_mold_output(d: Any) -> Any:
     return d
 
 
-def fix_kind_paths(m: dict[str, Any], fields: set[tuple[str, str]]) -> list[str]:
+def fix_kind_paths(m: dict[str, Any], fields: set[tuple[str, str]],
+                   payload_fields: list[str] | None = None) -> list[str]:
     """Delivery kinds the mold writer left half-wired (rehearsal 20: every delivery rejected):
     - no entity_key -> "payload.<entity>_id" (the delivery convention; the safe pack uses it too);
     - a gather arg naming a record not gathered yet ("ticket.id" while gathering the ticket) -> the
@@ -772,4 +773,25 @@ def fix_kind_paths(m: dict[str, Any], fields: set[tuple[str, str]]) -> list[str]
                     notes.append(f"warn: kind {k.get('kind')}: gather {alias}.{a} reads ${key} "
                                  f"({head} is not gathered yet)")
             seen[alias] = g_ent
+        # text / time read from the payload when the payload does not carry them (stated fields, or
+        # the <entity>_id convention) but the entity's record does: read the record
+        carried = set(payload_fields or []) or ({f"{ent}_id"} if ent else set())
+        ent_alias = next((al for al, e in seen.items() if e == ent), "")
+        def _rewire(path: Any) -> Any:
+            if not isinstance(path, str):
+                return path
+            q = path[1:] if path.startswith("$") else path
+            if q.startswith("payload."):
+                f = q[len("payload."):]
+                if f not in carried and ent_alias and (ent, f) in fields:
+                    return f"{ent_alias}.{f}"
+            return path
+        if isinstance(k.get("text"), list):
+            new_text = [_rewire(x) for x in k["text"]]
+            if new_text != k["text"]:
+                notes.append(f"warn: kind {k.get('kind')}: text read from {', '.join(map(str, new_text))}")
+                k["text"] = new_text
+        if k.get("time") and _rewire(k["time"]) != k["time"]:
+            k["time"] = _rewire(k["time"])
+            notes.append(f"warn: kind {k.get('kind')}: item time read from {k['time']}")
     return notes
