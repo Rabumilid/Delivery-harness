@@ -528,6 +528,79 @@ def _nest_flat(b: Any) -> Any:
     return out
 
 
+_REF_PREFIX = {"snap": "path", "snapshot": "path", "fact": "fact", "facts": "fact", "param": "param",
+               "params": "param", "p": "param", "var": "var", "derive": "var", "derived": "var"}
+
+
+def _rule_arg_refs(m: dict[str, Any]) -> None:
+    """Rule effect args written as "$snap.x" / "$fact.y" / "$payload.z" strings are operands, not
+    literals: turn them into {path}/{fact}/{param}/{var}. "$bind.<effect>.<arg>", "$line.x" and any
+    other "$..." the rule cannot resolve mean "use the manifest binding": drop the arg so the binding
+    (or the critic, if there is none) decides. A literal "$..." would only be refused by the id guard."""
+    facts = {f.get("name") for f in m.get("facts") or [] if isinstance(f, dict)}
+    params = {p.get("name") for p in m.get("params") or [] if isinstance(p, dict)}
+    derived = {x.get("name") for x in m.get("derive") or [] if isinstance(x, dict)} \
+        if isinstance(m.get("derive"), list) else set((m.get("derive") or {}).keys())
+
+    def conv(v: str) -> Any:
+        body = v[1:]
+        head, _, rest = body.partition(".")
+        if rest and head in _REF_PREFIX:
+            return {_REF_PREFIX[head]: rest}
+        if rest and head == "payload":
+            return {"path": body}
+        if not rest and body in facts:
+            return {"fact": body}
+        if not rest and body in params:
+            return {"param": body}
+        if not rest and body in derived:
+            return {"var": body}
+        return None
+
+    for r in m.get("rules") or []:
+        if not isinstance(r, dict):
+            continue
+        for a in r.get("then") or []:
+            if not isinstance(a, dict) or "effect" not in a or not isinstance(a.get("args"), dict):
+                continue
+            for k, v in list(a["args"].items()):
+                if isinstance(v, str) and v.startswith("$") and v != "$amount":
+                    ref = conv(v)
+                    if ref is None:
+                        del a["args"][k]
+                    else:
+                        a["args"][k] = ref
+            if not a["args"]:
+                del a["args"]
+
+
+def _bind_operands_to_rules(m: dict[str, Any], bind: dict[str, Any]) -> None:
+    """A manifest binding can only read the world ($snap/$payload/...). A binding to a fact, param
+    or derived value ("$fact.reason") is known only while the rules run, so it is moved into every
+    rule action of that effect that does not pass the arg itself, and dropped from the binding."""
+    probe = {"rules": [{"then": [{"effect": "_", "args": {}}]}],
+             "facts": m.get("facts"), "params": m.get("params"), "derive": m.get("derive")}
+    for eff, args in list(bind.items()):
+        if not isinstance(args, dict):
+            continue
+        for a, v in list(args.items()):
+            if not (isinstance(v, str) and v.startswith("$")):
+                continue
+            head = v[1:].partition(".")[0]
+            if head in ("snap", "snapshot", "payload"):
+                continue                       # a world read: the manifest can bind it
+            probe["rules"][0]["then"][0]["args"] = {a: v}
+            _rule_arg_refs(probe)
+            ref = (probe["rules"][0]["then"][0].get("args") or {}).get(a)
+            if not isinstance(ref, dict):
+                continue
+            for r in m.get("rules") or []:
+                for act in (r.get("then") or []) if isinstance(r, dict) else []:
+                    if isinstance(act, dict) and act.get("effect") == eff:
+                        act.setdefault("args", {}).setdefault(a, dict(ref))
+            del args[a]
+
+
 def coerce_mold_output(d: Any) -> Any:
     """In place and idempotent. Returns d."""
     if not isinstance(d, dict):
@@ -546,6 +619,9 @@ def coerce_mold_output(d: Any) -> Any:
             if k in m and m[k] in ("", [], False, "none", "null"):
                 del m[k]
         _role_names_to_effects(m)
+        _rule_arg_refs(m)
+        if isinstance(d.get("bind"), dict):
+            _bind_operands_to_rules(m, d["bind"])
         for k in OBJECT_SECTIONS:      # a one-item list where one object is meant
             if isinstance(m.get(k), list) and len(m[k]) == 1 and isinstance(m[k][0], dict):
                 m[k] = m[k][0]

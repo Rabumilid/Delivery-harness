@@ -314,3 +314,29 @@ def test_role_names_become_effect_names_and_empty_sections_drop():
     m = d["mold"]
     assert m["handoff"]["note_effect"] == "add_note" and m["replies"]["effect"] == "reply"
     assert "approvals" not in m
+
+
+def test_rule_effect_args_given_as_dollar_strings_become_operands():
+    from harness.factory.agents.shapes import coerce_mold_output
+    d = {"mold": {"facts": [{"name": "reason", "type": "enum", "values": ["a", "other"]}],
+                  "params": [{"name": "weeks", "value": 4}],
+                  "rules": [{"id": "r1", "when": {}, "then": [
+                      {"effect": "skip", "args": {"sub": "$snap.subscription.id", "who": "$payload.id",
+                                                  "why": "$fact.reason", "n": "$weeks", "r": "$reason",
+                                                  "sku": "$bind.skip.sku", "x": "$line.x", "lit": 4}}]}]}}
+    a = coerce_mold_output(d)["mold"]["rules"][0]["then"][0]["args"]
+    assert a == {"sub": {"path": "subscription.id"}, "who": {"path": "payload.id"},
+                 "why": {"fact": "reason"}, "n": {"param": "weeks"}, "r": {"fact": "reason"}, "lit": 4}
+
+
+def test_bind_to_a_fact_moves_into_the_rules_that_use_the_effect():
+    from harness.factory.agents.shapes import coerce_mold_output
+    d = {"bind": {"cancel": {"reason_code": "$fact.reason", "sub": "$snap.sub.id"}},
+         "mold": {"facts": [{"name": "reason", "type": "enum", "values": ["a", "other"]}],
+                  "rules": [{"id": "r1", "when": {}, "then": [{"effect": "cancel", "args": {"reason_code": "$bind.cancel.reason_code"}}]},
+                            {"id": "r2", "when": {}, "then": [{"effect": "cancel", "args": {"reason_code": "x"}}]}]}}
+    out = coerce_mold_output(d)
+    rules = out["mold"]["rules"]
+    assert rules[0]["then"][0]["args"] == {"reason_code": {"fact": "reason"}}
+    assert rules[1]["then"][0]["args"] == {"reason_code": "x"}          # the rule's own value wins
+    assert out["bind"] == {"cancel": {"sub": "$snap.sub.id"}}
