@@ -12,6 +12,9 @@ from harness.kernel.mold import Mold
 
 LINE_ARG = re.compile(r"^(line|line_id|item|item_id|order_line_id|sku|position)$")
 SUBJECT_ARG = re.compile(r"reason|subject|title|summary")
+# D79: a required descriptive argument nobody bound (the mold writer gave no source, the rules do not
+# pass it, the schema pins nothing) gets the effect's own name as a MARKED default ("warn: default").
+DESCRIPTIVE_ARG = re.compile(r"reason|code|note|memo|descr|comment|category|label|tag")
 
 
 def _props(t: ToolProfile) -> tuple[list[str], list[str]]:
@@ -134,6 +137,24 @@ def _schema_literal(t: ToolProfile, arg: str) -> Any:
     return spec.get("default")
 
 
+def _descriptive_default(t: ToolProfile, arg: str, effect: str) -> str | None:
+    """D79 marked default for a required descriptive string argument: the effect's name, or the one
+    enum value that names the effect. None when the schema does not allow such a value."""
+    if not DESCRIPTIVE_ARG.search(arg.lower()):
+        return None
+    spec = ((t.input_schema or {}).get("properties") or {}).get(arg) or {}
+    if spec.get("type") not in (None, "string"):
+        return None
+    enum = spec.get("enum")
+    if isinstance(enum, list):
+        hits = [v for v in enum if isinstance(v, str) and (v.lower() == effect.lower()
+                                                            or effect.lower() in v.lower())]
+        return hits[0] if len(hits) == 1 else None
+    if spec.get("pattern") and not re.fullmatch(str(spec["pattern"]), effect):
+        return None
+    return effect
+
+
 def _auto(arg: str, t: ToolProfile, role: str, money: bool, entities: set[str],
           alias_entity: dict[str, str], fields: set[tuple[str, str]], approval: bool = False) -> str | None:
     if arg == t.idempotency_arg:
@@ -209,14 +230,22 @@ def build_manifest(mold: Mold, prof: WorldProfile, hints: dict[str, dict[str, An
             if a in given and a not in (t.idempotency_arg,) and a not in t.money_args:
                 args[a] = f"${a}"              # the rule passes this argument itself: it wins
                 continue
-            if hint.get(a) is not None:
+            no_body = (money or approval) and name not in (mold.replies.effect, mold.handoff.note_effect)
+            if hint.get(a) is not None and not (no_body and hint[a] == "$body"):
                 args[a] = hint[a]
                 continue
             src = _auto(a, t, e.role, money, entities, alias_entity, fields, approval)
+            if src == "$body" and no_body:
+                src = None                     # money moves and approval asks never carry a $body
             if src is None and a in given:
                 src = f"${a}"
             if src is None and a in required:
                 src = _schema_literal(t, a)
+            if src is None and a in required:
+                src = _descriptive_default(t, a, name)
+                if src is not None:
+                    issues.append(f"warn: default: effect {name}: required argument {a} of {t.name} "
+                                  f"has no source; set to {src!r} (D79 marked default, check it)")
             if src is not None:
                 args[a] = src
             elif a in required:

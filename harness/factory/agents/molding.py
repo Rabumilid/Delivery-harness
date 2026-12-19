@@ -306,8 +306,10 @@ async def _finish(svc: Services, ctx: StageCtx, repo: Any, data: Any, mold: Mold
         parts = (base.version.split(".") + ["0", "0"])[:3]
         mold.version = f"{parts[0]}.{int(parts[1]) + 1 if parts[1].isdigit() else 1}.0"
     out = mold.model_dump(by_alias=True, exclude_defaults=True)
+    warns = [i for i in issues if i.startswith("warn:")]
+    marked = [i for i in warns if i.startswith("warn: default:")]          # D79 marked defaults first
     out["open_questions"] = list(out.get("open_questions") or []) + \
-        [i for i in issues if i.startswith("warn:")][:20]
+        (marked + [i for i in warns if i not in marked])[:20]
     cc = None
     if change and base is not None:
         from harness.factory.agents.change_class import classify_change
@@ -330,6 +332,7 @@ async def _finish(svc: Services, ctx: StageCtx, repo: Any, data: Any, mold: Mold
                             f"{len(mold.schedule_jobs)} jobs" + (" (repaired)" if repaired else "")
                             + (f", default rules: {report['rules_default']}" if report.get("rules_default") else "")
                             + (", jobs dropped" if report.get("jobs_dropped") else "")
+                            + (f", marked arg defaults: {len(marked)}" if marked else "")
                             + (f", change class {cc['class']}" + (" (data release)" if cc["data_release"] else "")
                                if cc else ""),
                        commit_sha=sha)
