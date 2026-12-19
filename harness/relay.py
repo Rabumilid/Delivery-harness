@@ -21,7 +21,13 @@ POLLERS = 3           # guide: max 4 concurrent polls (extra ones get relay_too_
 WAIT_S = 8            # guide: 0-25; short polls, staggered, so an item never waits long
 MAX_OUTPUT = 60_000   # guide: output <= 64 KiB
 
+STALL_S = WAIT_S + 75  # a poller with no progress for this long is replaced (live run 1: all hung 17 min)
+WATCH_S = 15
+
 _tasks: set[asyncio.Task] = set()
+_beat: dict[int, float] = {}            # poller -> monotonic time of its last progress
+_gen: dict[int, int] = {}               # poller -> generation; a replaced poller exits when it notices
+_ptask: dict[int, asyncio.Task] = {}
 _status: dict[str, Any] = {"connected": False, "last_poll": None, "items": 0, "errors": 0}
 
 
@@ -29,10 +35,11 @@ def status() -> dict[str, Any]:
     return dict(_status)
 
 
-def _spawn(coro) -> None:
+def _spawn(coro) -> asyncio.Task:
     t = asyncio.get_running_loop().create_task(coro)
     _tasks.add(t)
     t.add_done_callback(_tasks.discard)
+    return t
 
 
 def _tools() -> dict[str, Any]:
@@ -167,15 +174,18 @@ async def _process_with(w: WorldClient, item: dict[str, Any]) -> None:
                past_deadline_ms=late_ms if late_ms and late_ms > 0 else 0)
 
 
-async def _poller(n: int, url: str, key: str) -> None:
+async def _poller(n: int, url: str, key: str, gen: int = 0) -> None:
+    _beat[n] = time.monotonic()
     await asyncio.sleep(n * WAIT_S / POLLERS)  # stagger so polls overlap and restart often
     backoff = 1.0
-    while True:
+    while _gen.get(n, 0) == gen:
+        _beat[n] = time.monotonic()
         try:
             async with WorldClient(url, key, label=f"relay{n}") as w, \
                     WorldClient(url, key, label=f"relay{n}-reply") as rw:
                 await rw.list_tools(deadline_s=20)  # warm the reply connection up front
-                while True:
+                while _gen.get(n, 0) == gen:      # replaced by the watchdog: stop
+                    _beat[n] = time.monotonic()
                     try:
                         res = await w.call("endpoint_inbox_next", {"wait_s": WAIT_S},
                                            deadline_s=WAIT_S + 30, attempt_timeout_s=WAIT_S + 15)
@@ -199,8 +209,31 @@ async def _poller(n: int, url: str, key: str) -> None:
             _status.update(errors=_status["errors"] + 1)
             events.log("relay_poller_error", poller=n, error=repr(e)[:500])
             events.log("relay_reconnect", poller=n, backoff_s=backoff, level="WARNING")
+            _beat[n] = time.monotonic() + backoff
             await asyncio.sleep(backoff)
             backoff = min(backoff * 2, 30)
+
+
+def _replace(n: int, url: str, key: str) -> None:
+    _gen[n] = _gen.get(n, 0) + 1
+    old = _ptask.get(n)
+    if old is not None and not old.done():
+        old.cancel()                      # never awaited: a teardown stuck in the transport must not block
+    _ptask[n] = _spawn(_poller(n, url, key, _gen[n]))
+
+
+async def _watchdog(url: str, key: str) -> None:
+    """A poller stuck anywhere (connect, poll, teardown) stops making progress; replace it. The
+    replaced one exits on its next loop if it ever wakes up, so the poll count stays bounded."""
+    while True:
+        await asyncio.sleep(WATCH_S)
+        now = time.monotonic()
+        for n in range(POLLERS):
+            idle = now - _beat.get(n, now)
+            if idle > STALL_S:
+                _status["errors"] += 1
+                events.log("relay_poller_stalled", poller=n, idle_s=round(idle, 1), level="WARNING")
+                _replace(n, url, key)
 
 
 def start() -> bool:
@@ -208,7 +241,8 @@ def start() -> bool:
     if not (url and key):
         return False
     for n in range(POLLERS):
-        _spawn(_poller(n, url, key))
+        _replace(n, url, key)
+    _spawn(_watchdog(url, key))
     events.log("relay_started", url=url, pollers=POLLERS)
     return True
 
@@ -216,4 +250,6 @@ def start() -> bool:
 def stop() -> None:
     for t in list(_tasks):
         t.cancel()
+    _ptask.clear()
+    _beat.clear()
     _status["connected"] = False
