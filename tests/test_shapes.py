@@ -297,3 +297,9 @@ def test_lit_objects_and_nested_caps():
     from harness.factory.agents.manifest_gen import _cap_path, _fix_hint
     assert _fix_hint("channel", {"lit": "#packing"}, set(), {}) == "#packing"
     assert _cap_path({"max_cents": {"path": "snap.sub.price", "line": "x"}}) == "sub.price"
+
+
+def test_cap_picks_the_snapshot_path_among_values():
+    from harness.factory.agents.manifest_gen import _cap_path
+    assert _cap_path({"line": "$payload.line", "amount": "$snap.sub.price"}) == "sub.price"
+    assert _cap_path({"path": "sub.price", "{line}": "sub.id"}) == "sub.price"

@@ -103,19 +103,22 @@ def _fix_hint(arg: str, src: Any, given: set[str], params: Any) -> Any:
 
 
 def _cap_path(v: Any) -> str:
-    """caps.<effect> as a plain snapshot path ("$snap.x.y", {"path": "x.y"} -> "x.y")."""
+    """caps.<effect> as a plain snapshot path: "$snap.x.y", {"path": "x.y"}, {"max_cents": {"path": ..}},
+    {"line": "$payload.line", "amount": "$snap.x.y"} -> "x.y" (the first value that is a snapshot path)."""
     if isinstance(v, dict):
-        found = v.get("path") or v.get("cap") or next((x for x in v.values() if isinstance(x, str)), "")
-        if not found:                              # nested: {"max_cents": {"path": ...}}
-            found = next((p for x in v.values() if isinstance(x, dict) and (p := _cap_path(x))), "")
-        v = found
+        keys = sorted(v, key=lambda k: (k not in ("path", "cap", "max", "max_cents", "amount", "limit"), str(k)))
+        for k in keys:
+            p = _cap_path(v[k])
+            if p:
+                return p
+        return ""
     if not isinstance(v, str):
         return ""
     v = v.strip()
     for pre in ("$snap.", "$snapshot.", "snap.", "snapshot."):
         if v.startswith(pre):
             return v[len(pre):]
-    return "" if v.startswith("$") else v
+    return "" if v.startswith("$") or not v else v
 
 
 def _schema_literal(t: ToolProfile, arg: str) -> Any:
