@@ -289,14 +289,28 @@ async def _finish(svc: Services, ctx: StageCtx, repo: Any, data: Any, mold: Mold
     out = mold.model_dump(by_alias=True, exclude_defaults=True)
     out["open_questions"] = list(out.get("open_questions") or []) + \
         [i for i in issues if i.startswith("warn:")][:20]
+    cc = None
+    if change and base is not None:
+        from harness.factory.agents.change_class import classify_change
+        try:
+            old_man = yaml.safe_load((repo.path / "pack" / "manifest.yaml").read_text()) or {}
+        except Exception:
+            old_man = {}
+        cc = classify_change(base.model_dump(by_alias=True, exclude_defaults=True), out, old_man, man)
+        C.write_json(repo.path / "requirements" / f"change-{mold.version}.json", cc)
+        events.log("molding.change_class", order_id=ctx.order_id, version=mold.version, cls=cc["class"],
+                   data_release=cc["data_release"], changed={k: v[:8] for k, v in cc["changed"].items()})
     C.write(repo.path / "mold.yaml", yaml.safe_dump(out, sort_keys=False, allow_unicode=True))
     C.write(repo.path / "pack" / "manifest.yaml", yaml.safe_dump(man, sort_keys=False))
     sha = await C.commit(svc, repo, ctx, "molding",
                          body=f"mold {mold.version}: {len(mold.rules)} rules, {len(mold.calcs)} calcs")
     return StageResult("ok", {"mold_version": mold.version, "mold_hash": C.h(out), "repo_dir": str(repo.path),
-                              "commit_sha": sha or ""},
+                              "commit_sha": sha or "",
+                              **({"change_class": cc["class"], "data_release": cc["data_release"]} if cc else {})},
                        note=f"mold {mold.version}: {len(mold.rules)} rules, {len(mold.calcs)} calcs, "
                             f"{len(mold.schedule_jobs)} jobs" + (" (repaired)" if repaired else "")
                             + (f", default rules: {report['rules_default']}" if report.get("rules_default") else "")
-                            + (", jobs dropped" if report.get("jobs_dropped") else ""),
+                            + (", jobs dropped" if report.get("jobs_dropped") else "")
+                            + (f", change class {cc['class']}" + (" (data release)" if cc["data_release"] else "")
+                               if cc else ""),
                        commit_sha=sha)
