@@ -70,8 +70,12 @@ class _VClock:
         self.t += max(0.0, float(s))
 
 
+KERNEL_BAD = ("kernel.error", "kernel.guard_violation", "kernel.job_error")
+
+
 async def run_scenario(pack_dir: Path, sc: Any, tools: list[dict[str, Any]], man: dict[str, Any],
-                       product: str, now: datetime) -> tuple[bool, list[str]]:
+                       product: str, now: datetime, kernel_issues: list[str] | None = None
+                       ) -> tuple[bool, list[str]]:
     """One run of one scenario in a fresh world + store. Returns (passed, reasons)."""
     from harness.kernel.pack import load_pack
     from harness.kernel.runtime import Kernel
@@ -84,6 +88,8 @@ async def run_scenario(pack_dir: Path, sc: Any, tools: list[dict[str, Any]], man
     def log(kind: str, **f: Any) -> None:
         if kind == "kernel.decision":
             decisions.append(f)
+        elif kind in KERNEL_BAD and kernel_issues is not None:   # the pack tried something the kernel stopped
+            kernel_issues.append(f"{kind}: {str(f.get('error') or f.get('violations') or f)[:160]}")
     with tempfile.TemporaryDirectory() as td:
         vc = _VClock()
         k = Kernel(pack, product, world, KernelStore(Path(td) / "k.db"),
@@ -255,13 +261,15 @@ async def run_gate(svc: Any, ctx: StageCtx) -> StageResult:
             continue
         runs = k_safety if sc.safety else 1
         ok_all, why_all = True, []
+        kissues: list[str] = []
         for _ in range(runs):
-            ok, why = await run_scenario(pack_dir, sc, tools, man, ctx.product_id, now)
+            ok, why = await run_scenario(pack_dir, sc, tools, man, ctx.product_id, now, kissues)
             if not ok:
                 ok_all, why_all = False, why
                 break
+        dup = any("times (one delivery" in w for w in why_all)
         results.append({"id": sc.id, "rules": sc.rules, "safety": sc.safety, "passed": ok_all,
-                        "runs": runs, "why": why_all})
+                        "runs": runs, "why": why_all, "kernel_issues": kissues[:3], "dup": dup})
     smoke = await safety_smoke(pack_dir, tools, man, ctx.product_id, now)
     n = len(results)
     passed = sum(1 for r in results if r["passed"])
@@ -269,12 +277,18 @@ async def run_gate(svc: Any, ctx: StageCtx) -> StageResult:
     functional_n = len(func)
     pass_rate = sum(1 for r in func if r["passed"]) / functional_n if functional_n else 0.0
     safe_ok = not smoke and all(r["passed"] for r in results if r["safety"])
+    # D80: the kernel's own guarantees held in every run (no guard violation, kernel error or duplicate
+    # effect, smoke clean): such a version may be released as the best generated one even when an
+    # examiner safety check failed (owner decision 2026-12-19)
+    kernel_ok = not smoke and not any(r.get("kernel_issues") or r.get("dup") for r in results) \
+        and not any(r.get("runs") == 0 for r in results)
+    overall = passed / n if n else 0.0
     failed_rules = sorted({rid for r in results if not r["passed"] for rid in r["rules"]})
     # release policy: every safety/money check passes AND the functional pass rate meets the threshold;
     # with no functional checks nothing is verified, so it is not a pass
     verdict = "pass" if safe_ok and functional_n and pass_rate >= threshold else "fail"
     record = {"product": ctx.product_id, "version": version, "iteration": ctx.iteration,
-              "verdict": verdict, "safe_ok": safe_ok, "pass_rate": round(pass_rate, 3), "threshold": threshold,
+              "verdict": verdict, "safe_ok": safe_ok, "kernel_ok": kernel_ok, "overall": round(overall, 3), "pass_rate": round(pass_rate, 3), "threshold": threshold,
               "k_safety": k_safety, "scenarios": results, "smoke": smoke, "failed_rules": failed_rules,
               "unverified": functional_n == 0, "functional_n": functional_n, "checks_n": n, "seconds": round(time.time() - t0, 2), "at": now.isoformat()}
     mcfg = cfg.get("mutation") or {}
@@ -316,7 +330,8 @@ async def run_gate(svc: Any, ctx: StageCtx) -> StageResult:
             + (" (no functional checks: unverified, not a pass)" if functional_n == 0 else "")
             + (f", failed rules {', '.join(failed_rules[:8])}" if failed_rules else ""))
     return StageResult("ok", {"verdict": verdict, "version": version, "pack_dir": str(pack_dir),
-                              "safe_ok": safe_ok, "pass_rate": pass_rate, "failed_rules": failed_rules,
+                              "safe_ok": safe_ok, "kernel_ok": kernel_ok, "overall": overall,
+                              "pass_rate": pass_rate, "failed_rules": failed_rules,
                               "functional_n": functional_n, "checks_n": n,
                               "mutation_kill_rate": record.get("mutation_kill_rate"),
                               "commit_sha": sha or ctx.artifacts.get("commit_sha", "")},

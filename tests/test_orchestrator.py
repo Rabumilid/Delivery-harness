@@ -323,3 +323,18 @@ async def test_fallback_release_commits_the_pack(env, monkeypatch):
     # no repo: the artifacts' values come back unchanged, nothing raised
     assert await _release_commit({"order_id": "o2", "artifacts": {"commit_sha": "abc"}},
                                  pack, "1.0.0", "x") == ("", "abc")
+
+
+async def test_never_green_releases_best_generated_version_whose_kernel_guards_held(env):
+    """D80: highest-scoring version among those whose gate runs kept every kernel guarantee, even when
+    an examiner safety check failed; a higher score with a guard violation is never picked."""
+    clock = Clock()
+    f = Fakes(clock, gate_plan=[
+        {"verdict": "fail", "safe_ok": True, "kernel_ok": True, "overall": 0.5, "pass_rate": 0.5},
+        {"verdict": "fail", "safe_ok": False, "kernel_ok": True, "overall": 0.8, "pass_rate": 0.85},
+        {"verdict": "fail", "safe_ok": False, "kernel_ok": False, "overall": 0.95, "pass_rate": 0.95}])
+    orch, _ = make(f, clock, workroot=env / "w")
+    row = await orch.run_order(order())
+    kind, pack, version, notes = f.deployed[-1]
+    assert kind == "fallback" and version == "1.0.1" and "best generated version (80% of checks" in notes
+    assert "not all safety checks" in row["artifacts"]["fallback"]["release"]

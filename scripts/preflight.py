@@ -21,7 +21,10 @@ def main() -> int:
             bad.append(label)
     env = os.environ.get
     check(env("FACTORY_MODE") == "1", "FACTORY_MODE=1 (orders go through the factory)")
-    check(env("HOLD_RELEASE") == "1", f"HOLD_RELEASE=1 (auto-release at {env('HOLD_AUTO_FRACTION', '0.6')} of remaining time)")
+    hold = env("HOLD_RELEASE")
+    check(hold in ("0", "1"), "HOLD_RELEASE set: " + ("1 (review hold, auto-release at "
+          f"{env('HOLD_AUTO_FRACTION', '0.6')} of remaining time)" if hold == "1" else
+          "0 (release as soon as the gate decides; owner decision for run 2)" if hold == "0" else "missing"))
     check(env("RUN_BUDGET_USD") == "0.80", f"RUN_BUDGET_USD=0.80 (now {env('RUN_BUDGET_USD')!r})")
     check(env("FACTORY_REHEARSAL") != "1", "FACTORY_REHEARSAL not set (rehearsal budget off)")
     print("[info] model cache: " + ("off" if env("FACTORY_MODEL_CACHE") == "0" else "on"))

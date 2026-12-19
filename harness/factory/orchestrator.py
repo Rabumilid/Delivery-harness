@@ -269,6 +269,8 @@ class Orchestrator:
                 verdict = res.outputs.get("verdict")
                 cand = {"version": res.outputs.get("version"), "pack_dir": res.outputs.get("pack_dir"),
                         "safe_ok": bool(res.outputs.get("safe_ok")),
+                        "kernel_ok": bool(res.outputs.get("kernel_ok")),
+                        "overall": float(res.outputs.get("overall") or 0.0),
                         "pass_rate": float(res.outputs.get("pass_rate") or 0.0),
                         "iteration": row["iteration"]}
                 row["candidates"].append(cand)
@@ -312,12 +314,20 @@ class Orchestrator:
 
     async def _fallback(self, order: dict[str, Any], row: dict[str, Any], workdir: Path,
                         reason: str) -> dict[str, Any]:
+        # D80 (owner decision): the highest-scoring generated version whose gate runs kept every kernel
+        # guarantee; else the best one that passed every examiner safety check; else the safe pack
+        held = [c for c in row["candidates"] if c.get("kernel_ok") and c.get("pack_dir")]
+        held.sort(key=lambda c: (c.get("overall", 0.0), c.get("safe_ok", False), c["pass_rate"], c["iteration"]))
         safe = [c for c in row["candidates"] if c.get("safe_ok") and c.get("pack_dir")]
         safe.sort(key=lambda c: (c["pass_rate"], c["iteration"]))
         sid = ledger.start("fallback_release", run_id=order.get("run_id") or "",
                            product_id=row["product_id"], order_id=row["order_id"], harness="code",
                            routing_reason=reason[:200])
-        if safe:
+        if held:
+            pick = held[-1]
+            kind = (f"best generated version ({pick.get('overall', 0.0):.0%} of checks, "
+                    f"{'all' if pick.get('safe_ok') else 'not all'} safety checks, kernel guards held)")
+        elif safe:
             pick, kind = safe[-1], "best safe version"
         else:
             if self.safe_pack_fn is None:

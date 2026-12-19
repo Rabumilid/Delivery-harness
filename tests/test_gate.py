@@ -168,3 +168,18 @@ def test_duplicate_check_compares_with_one_delivery():
     assert not any("happened" in w for w in why_two)
     _, why_dup = check(sc, W(1, 2), wiring, [], pack, [])            # the re-send added one
     assert any("happened 2 times" in w for w in why_dup)
+
+
+async def test_kernel_ok_only_when_the_kernel_never_had_to_step_in(env):
+    run, tmp = env
+    r = await run(GOOD)
+    assert r.outputs["kernel_ok"] is True and r.outputs["overall"] == 1.0
+    calcs = tmp / "pack-src" / "pack" / "calcs.py"
+    src = calcs.read_text()
+    calcs.write_text(src.replace("amt = min(", "amt = 1 // 0 + min("))        # crash -> safe hand-off
+    r = await run(GOOD)
+    assert r.outputs["kernel_ok"] is True and r.outputs["overall"] < 1.0
+    calcs.write_text(src.replace('amt = min(est * c.param("voucher_pct") // 100, left)',
+                                 'amt = est * c.param("voucher_pct") * 10'))   # over the cap: guard stops it
+    r = await run(GOOD)
+    assert r.outputs["kernel_ok"] is False
