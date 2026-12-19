@@ -191,3 +191,12 @@ def test_multi_word_keyword_hits_in_any_order():
     assert _hit("the items were missing from my box", ["missing item"])
     assert _hit("please skip", ["skip"])
     assert not _hit("my item arrived", ["missing item"])
+
+
+def test_gather_source_with_a_dollar_reads_the_snapshot():
+    from harness.kernel.gather import _arg_value
+    snap = {"payload": {"id": "T1"}, "ticket": {"sub": "S1"}}
+    assert _arg_value("$payload.id", snap) == "T1"
+    assert _arg_value("$snap.ticket.sub", snap) == "S1"
+    assert _arg_value("snapshot.ticket.sub", snap) == "S1"
+    assert _arg_value("$today", {"payload": {"today": "2026-01-01"}}) == "2026-01-01"

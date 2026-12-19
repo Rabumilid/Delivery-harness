@@ -27,6 +27,10 @@ def _arg_value(src: Any, snap: dict[str, Any]) -> Any:
         src = src["path"]
     if isinstance(src, str) and src in DATE_ARGS:
         return (snap.get("payload") or {}).get(src[1:])
+    if isinstance(src, str) and src.startswith("$") and "." in src:     # "$payload.id" = "payload.id"
+        src = src[1:]
+    if isinstance(src, str) and src.startswith("snapshot."):
+        src = "snap." + src[9:]
     if isinstance(src, str) and src.startswith("snap."):
         src = src[5:]
     if isinstance(src, str) and "." in src and src.split(".", 1)[0] in snap:
