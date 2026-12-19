@@ -37,6 +37,26 @@ MOLD_SYSTEM = (
     "sources are $entity $line $idem $now $snap.<alias>.<field> $payload.<field> or a literal; "
     '"caps": {money effect: snapshot path holding the most it may move, {line} = line id}.')
 
+def _inherit_bind(root: Path, bind: Any, mold: Any) -> dict[str, Any]:
+    """A change order keeps the live version's argument sources for effects it does not rebind
+    (models rarely repeat the whole bind section)."""
+    out: dict[str, Any] = {}
+    try:
+        man = yaml.safe_load((Path(root) / "pack" / "manifest.yaml").read_text()) or {}
+    except Exception:
+        man = {}
+    effs = (mold or {}).get("effects") if isinstance(mold, dict) else None
+    for name, b in (man.get("bindings") or {}).items():
+        if isinstance(b, dict) and isinstance(b.get("args"), dict) and (not isinstance(effs, dict) or name in effs):
+            out[name] = dict(b["args"])
+    for name, args in (bind or {}).items() if isinstance(bind, dict) else []:
+        if isinstance(args, dict):
+            out.setdefault(str(name), {}).update(args)
+        else:
+            out[str(name)] = args
+    return out
+
+
 def _keep_answer(root: Path, section: str, data: Any) -> None:
     """Each raw mold-writer answer is kept in the product repo (requirements/mold_answers/) so a
     failed mold can be diagnosed without another paid call."""
@@ -206,6 +226,8 @@ async def run_molding(svc: Services, ctx: StageCtx) -> StageResult:
         return StageResult("failed", note=f"mold writer unavailable: {e.reason}")
     data, model_used = res.data, res.model_id
     _keep_answer(repo.path, "change" if change else "mold", data)
+    if change and isinstance(data, dict):
+        data["bind"] = _inherit_bind(repo.path, data.get("bind"), data.get("mold"))
     mold, man, issues = _evaluate(data, prof)
     repaired = 0
     while blocking(issues) and repaired < REPAIR_PASSES:   # repair passes with the critic's list

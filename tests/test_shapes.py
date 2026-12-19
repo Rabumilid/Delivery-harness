@@ -252,3 +252,31 @@ def test_unbound_args_do_not_fail_the_frame():
     assert is_arg_issue("effect x: cannot bind required argument a of t; give bind.x.a (a $source or a literal)")
     assert is_arg_issue("effect x: required argument a of t is not bound")
     assert not is_arg_issue("effect x: role y is not offered by any world write tool")
+
+
+def test_calc_inputs_as_objects_and_missing_sources_marked_default():
+    d = coerce_mold_output({"mold": {
+        "calcs": [{"name": "c", "inputs": [{"name": "price", "type": "int"}, "qty"]}],
+        "rules": [{"id": "a", "source": "p.s0"}, {"id": "b"}], "params": [{"name": "x", "value": 1}]}})
+    m = d["mold"]
+    assert m["calcs"][0]["inputs"] == ["price", "qty"]
+    assert "default" not in m["rules"][0]
+    assert m["rules"][1]["default"] is True and m["rules"][1]["reason"]
+    assert m["params"][0]["default"] is True
+
+
+def test_duplicate_rule_ids_deduped_or_renamed():
+    a = {"id": "x", "source": "s", "then": []}
+    d = coerce_mold_output({"mold": {"rules": [a, dict(a), dict(a, then=[{"note": "n"}])]}})
+    assert [r["id"] for r in d["mold"]["rules"]] == ["x", "x_2"]
+
+
+def test_change_order_inherits_live_bindings(tmp_path):
+    import yaml
+    from harness.factory.agents.molding import _inherit_bind
+    (tmp_path / "pack").mkdir()
+    (tmp_path / "pack" / "manifest.yaml").write_text(yaml.safe_dump({"bindings": {
+        "skip": {"tool": "t", "args": {"date": "$snap.sub.next", "id": "$entity"}},
+        "gone": {"tool": "u", "args": {"a": "$entity"}}}}))
+    b = _inherit_bind(tmp_path, {"skip": {"date": "$snap.sub.other"}}, {"effects": {"skip": {}, "new": {}}})
+    assert b == {"skip": {"date": "$snap.sub.other", "id": "$entity"}}

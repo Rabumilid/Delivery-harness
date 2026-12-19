@@ -446,6 +446,39 @@ def _drop_unused_keywordless_facts(m: dict[str, Any]) -> None:
         m["facts"] = out
 
 
+def _calc_inputs_and_sources(m: dict[str, Any]) -> None:
+    """Calc inputs written as {name, type} objects become names. A rule or param without a source is
+    marked as a default with a reason (visible in the mold and the review notes) instead of failing
+    the whole section."""
+    for c in m.get("calcs") or []:
+        if isinstance(c, dict) and isinstance(c.get("inputs"), list):
+            c["inputs"] = [str(i.get("name") or i.get("path") or i.get("id") or "") if isinstance(i, dict)
+                           else i for i in c["inputs"]]
+            c["inputs"] = [i for i in c["inputs"] if i != ""]
+    seen: dict[str, Any] = {}
+    rules = []
+    for r in m.get("rules") or []:                  # duplicate rule ids: identical copies dropped,
+        rid = str(r.get("id")) if isinstance(r, dict) else None   # different ones renamed (kept)
+        if rid is not None and rid in seen:
+            if seen[rid] == r:
+                continue
+            n = 2
+            while f"{rid}_{n}" in seen:
+                n += 1
+            r = dict(r, id=f"{rid}_{n}")
+            rid = r["id"]
+        if rid is not None:
+            seen[rid] = r
+        rules.append(r)
+    if "rules" in m and isinstance(m["rules"], list):
+        m["rules"] = rules
+    for sec in ("rules", "params"):
+        for x in m.get(sec) or []:
+            if isinstance(x, dict) and not str(x.get("source") or "").strip() and not x.get("default"):
+                x["default"] = True
+                x.setdefault("reason", "no source given by the mold writer: check against the answers")
+
+
 def _nest_flat(b: Any) -> Any:
     """{"effect.arg": src} (flat dotted keys) -> {"effect": {"arg": src}}."""
     if not isinstance(b, dict):
@@ -468,6 +501,8 @@ def coerce_mold_output(d: Any) -> Any:
         return d
     if isinstance(d.get("bind"), dict):
         d["bind"] = _nest_flat(d["bind"])
+    if isinstance(d.get("mold"), dict):
+        _calc_inputs_and_sources(d["mold"])
     if not isinstance(d.get("mold"), dict) and ("rules" in d or "version" in d):
         inner = dict(d)
         d.clear()
