@@ -361,3 +361,17 @@ def test_a_kind_listed_once_per_entity_is_merged():
     assert len(k) == 1 and k[0]["entity_key"] == "payload.ticket_id"
     assert [x["as"] for x in k[0]["gather"]] == ["ticket", "customer", "sub"]
     assert k[0]["text"] == ["ticket.text"] and k[0]["time"] == "ticket.at"
+
+
+def test_cap_path_as_key_and_line_is_not_a_cap():
+    from harness.factory.agents.manifest_gen import _cap_path
+    assert _cap_path({"snap.sub.price_cents": {"line": "snap.ticket.sub_id"}}) == "sub.price_cents"
+    assert _cap_path({"line": "snap.ticket.sub_id"}) == ""
+    assert _cap_path({"line": "$payload.line", "amount": "$snap.order.paid"}) == "order.paid"
+
+
+def test_rules_cap_without_a_path_keeps_the_frames():
+    from harness.factory.agents.molding_sections import merge
+    fr = {"mold": {"rules": []}, "caps": {"credit": {"path": "sub.price"}}}
+    out = merge(fr, {"rules": [], "caps": {"credit": {"line": "$entity"}}})
+    assert out["caps"]["credit"] == {"path": "sub.price"}

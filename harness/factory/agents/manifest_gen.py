@@ -106,8 +106,13 @@ def _cap_path(v: Any) -> str:
     """caps.<effect> as a plain snapshot path: "$snap.x.y", {"path": "x.y"}, {"max_cents": {"path": ..}},
     {"line": "$payload.line", "amount": "$snap.x.y"} -> "x.y" (the first value that is a snapshot path)."""
     if isinstance(v, dict):
+        for k in v:                                    # {"snap.x.y": {...}}: the path given as the key
+            if isinstance(k, str) and k.startswith(("$snap.", "$snapshot.", "snap.", "snapshot.")):
+                return _cap_path(k)
         keys = sorted(v, key=lambda k: (k not in ("path", "cap", "max", "max_cents", "amount", "limit"), str(k)))
         for k in keys:
+            if k in ("line", "line_id", "lines"):      # names the line, not the most it may move
+                continue
             p = _cap_path(v[k])
             if p:
                 return p

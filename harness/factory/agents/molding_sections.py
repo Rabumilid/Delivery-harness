@@ -78,6 +78,7 @@ def merge(frame: dict[str, Any], rules: dict[str, Any]) -> dict[str, Any]:
     if isinstance(rules.get("derive"), dict):
         m["derive"] = {**(m.get("derive") or {}), **{k: v for k, v in rules["derive"].items() if k not in (m.get("derive") or {})}}
     from harness.factory.agents.shapes import _nest_flat
+    from harness.factory.agents.manifest_gen import _cap_path
     for k in ("bind", "caps"):                     # the rules call may bind args / give caps it needs
         add = rules.get(k)
         if not isinstance(add, dict) or not add:
@@ -86,6 +87,8 @@ def merge(frame: dict[str, Any], rules: dict[str, Any]) -> dict[str, Any]:
         for name, v in (_nest_flat(add) if k == "bind" else add).items():
             if k == "bind" and isinstance(v, dict) and isinstance(cur.get(name), dict):
                 cur[name] = {**cur[name], **v}
+            elif k == "caps" and name in cur and _cap_path(cur[name]) and not _cap_path(v):
+                continue                           # a cap without a snapshot path never replaces one with it
             else:
                 cur[name] = v
         out[k] = cur
