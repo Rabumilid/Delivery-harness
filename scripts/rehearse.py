@@ -60,6 +60,9 @@ async def main() -> int:
     ap.add_argument("--cache", action="store_true", help="allow cached model answers (default: every call is real)")
     ap.add_argument("--shift", default="", help="shift JSON: run it through the released version afterwards")
     ap.add_argument("--change", default="", help="change-order text file, applied at the shift's change step")
+    ap.add_argument("--github", action="store_true",
+                    help="product + checks repos made and pushed by the bot (BOT_GITHUB_*), not local only")
+    ap.add_argument("--product", default="", help="product id (default rehearsal-<time>)")
     args = ap.parse_args()
     os.environ["FACTORY_REHEARSAL"] = "1"
     os.environ["FACTORY_MODEL_CACHE"] = "1" if args.cache else "0"
@@ -74,16 +77,20 @@ async def main() -> int:
     from harness.factory.profile.models import WorldProfile
 
     stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime())
-    product, order_id, run_id = f"rehearsal-{stamp}", f"reh-{stamp}", f"rehearsal-{stamp}"
+    product, order_id, run_id = args.product or f"rehearsal-{stamp}", f"reh-{stamp}", f"rehearsal-{stamp}"
     root = config.VAR_DIR / "rehearsal"
     prof = WorldProfile.model_validate(json.loads(Path(args.profile).read_text()))
     pdir = root / "factory" / product
     pdir.mkdir(parents=True, exist_ok=True)
     (pdir / "world_profile.json").write_text(Path(args.profile).read_text())
 
-    agents.configure(Services(router=run.model_router, ask=persona_answers(Path(args.answers)),
-                              git=PlainGitProvider(None, Identity("rehearsal-bot", "rehearsal@localhost")),
-                              repos_root=root / "repos", checks_root=root / "checks", push=False))
+    if args.github:
+        from harness.factory.gitprovider import make_provider
+        git = make_provider()
+    else:
+        git = PlainGitProvider(None, Identity("rehearsal-bot", "rehearsal@localhost"))
+    agents.configure(Services(router=run.model_router, ask=persona_answers(Path(args.answers)), git=git,
+                              repos_root=root / "repos", checks_root=root / "checks", push=bool(args.github)))
     released: dict = {}
 
     async def deploy_stub(ctx):

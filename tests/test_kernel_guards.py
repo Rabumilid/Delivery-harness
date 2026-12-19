@@ -166,3 +166,21 @@ def test_inbound_request_is_signed_and_stable():
     Webhook(secret).verify(body, h)
     _, h2 = inbound_request(secret, "thing.happened", {"id": "X1"}, business_key="p:X1:happened")
     assert h["webhook-id"] == h2["webhook-id"]
+
+
+def test_digit_strings_become_integers_for_non_money_args():
+    from harness.kernel.bind import coerce_numbers
+    schema = {"inputSchema": {"properties": {"weeks": {"type": "integer"}, "amount_cents": {"type": "integer"},
+                                             "note": {"type": "string"}}}}
+    out = coerce_numbers({"weeks": "2", "amount_cents": "500", "note": "7"}, schema, skip={"amount_cents"})
+    assert out == {"weeks": 2, "amount_cents": "500", "note": "7"}
+
+
+def test_enum_falls_back_to_other_when_nothing_matches():
+    from harness.kernel.extract import keyword_facts
+    from harness.kernel.mold import Mold
+    m = Mold.model_validate({"facts": [{"name": "intent", "type": "enum", "values": ["skip", "other"],
+                                        "keywords": {"skip": ["skip"]}}]})
+    assert keyword_facts(m, "please skip") == {"intent": "skip"}
+    assert keyword_facts(m, "hello there") == {"intent": "other"}
+    assert keyword_facts(m, "") == {"intent": None}

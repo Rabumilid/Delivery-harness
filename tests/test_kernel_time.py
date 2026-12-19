@@ -98,3 +98,10 @@ def test_plan_topics_keeps_responsible_topics_with_model_topics():
     prof = SimpleNamespace(view=SimpleNamespace(personas=[p], kinds=[]), tools=[])
     own = plan_topics(prof, {"p1": ["rules", "replies"]})
     assert own["p1"][:3] == ["safety", "rules", "replies"]
+
+
+def test_cutoff_time_and_days_from_params():
+    c = ctx(snap={"box": {"ship_date": "2026-12-20"}}, params={"cut_at": "18:00", "cut_days": 2})
+    cut = c.value({"cutoff": {"date": {"path": "box.ship_date"}, "days_before": {"param": "cut_days"},
+                              "at": {"param": "cut_at"}}})
+    assert cut.isoformat() == "2026-12-18T18:00:00-06:00"

@@ -1,0 +1,14 @@
+.env
+.env.*
+.venv
+var
+events.jsonl
+*.db
+*.db-*
+**/__pycache__
+.pytest_cache
+.git
+notes/payload_samples
+conversations
+docs/game-turn-205.html
+notes/interview-prep.md

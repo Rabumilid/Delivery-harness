@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
-from harness.kernel.bind import BindError, bind_args, idem_key, schema_errors
+from harness.kernel.bind import BindError, bind_args, coerce_numbers, idem_key, schema_errors
 from harness.kernel.manifest import Manifest, is_money_effect
 from harness.kernel.mold import Mold
 from harness.kernel.plan import Effect
@@ -112,6 +112,9 @@ def prepare(effects: list[Effect], section: str, g: GuardCtx, *, approved: bool 
             errs.append(str(ex))
             continue
         tool_schema = g.world_tools[b.tool]
+        ta = g.manifest.tools.get(b.tool)
+        if not (ta is not None and getattr(ta, "money", False)):     # money amounts are never coerced
+            args = coerce_numbers(args, tool_schema, skip={k for k, v in b.args.items() if v == "$amount"})
         errs += [f"{e.action} -> {b.tool}: {m}" for m in schema_errors(args, tool_schema)]
         props = ((tool_schema.get("inputSchema") or tool_schema).get("properties") or {})
         for name, v in args.items():

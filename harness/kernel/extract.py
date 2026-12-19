@@ -35,7 +35,9 @@ def keyword_facts(mold: Mold, text: str) -> dict[str, Any]:
         elif f.type == "enum":
             kws = f.keywords if isinstance(f.keywords, dict) else {}
             val = next((v for v in f.values if _hit(t, kws.get(v, []))), None)
-            out[f.name] = val if val is not None else ("unknown" if "unknown" in f.values else None)
+            if val is None:            # nothing matched: the enum's own catch-all value, if it has one
+                val = "unknown" if "unknown" in f.values else ("other" if "other" in f.values and t else None)
+            out[f.name] = val
     return out
 
 

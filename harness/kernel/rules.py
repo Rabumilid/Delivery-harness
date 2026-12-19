@@ -104,6 +104,8 @@ def get_path(obj: Any, path: str) -> Any:
     cur = obj
     if path.startswith("snap."):            # "snap.<alias>.<field>" = "<alias>.<field>"
         path = path[5:]
+    if isinstance(obj, dict) and path in obj:          # a flat dotted key ({"a.b": 1})
+        return obj[path]
     for part in path.replace("[", ".").replace("]", "").split("."):
         if isinstance(cur, dict):
             cur = cur.get(part)
@@ -195,7 +197,10 @@ class Ctx:
                 spec = e["cutoff"] if isinstance(e["cutoff"], dict) else {}
                 dd = _to_date(self.value(spec.get("date")), self.tz)
                 n = self.value(spec.get("days_before", 0)) or 0
-                hh, _, mm = str(spec.get("at") or "23:59").partition(":")
+                at = spec.get("at") or "23:59"
+                if isinstance(at, dict):                  # {param: x} / {path: ..}: an operand
+                    at = self.value(at) or "23:59"
+                hh, _, mm = str(at).partition(":")
                 if dd is None or not isinstance(n, int):
                     return None
                 day = dd - timedelta(days=n)
@@ -266,6 +271,8 @@ class CalcView:
         self.now = ctx.now
 
     def fact(self, name: str) -> Any:
+        if name not in self._c.facts and "." in name:     # a record field asked for as a fact
+            return get_path(self._c.snapshot, name)
         return self._c.facts.get(name)
 
     def path(self, p: str) -> Any:

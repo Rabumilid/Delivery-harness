@@ -208,6 +208,21 @@ def _parse_at(at: str | None, now: datetime) -> datetime:
     return now
 
 
+def _known_status(st: Any, m: Any, rule_id: str) -> Any:
+    """An expected status the mold never sets (often a hand-off reason) becomes the hand-off status for
+    a hand-off rule, else is not checked."""
+    if not st:
+        return st
+    known = {m.handoff.status} | {str(a.get("status")) for r in m.rules for a in r.then
+                                  if isinstance(a, dict) and isinstance(a.get("status"), str)}
+    if st in known:
+        return st
+    rule = next((r for r in m.rules if r.id == rule_id), None)
+    if rule is not None and any(isinstance(a, dict) and "handoff" in a for a in rule.then):
+        return m.handoff.status
+    return None
+
+
 def compile_row(row: Row | dict[str, Any], rule_id: str, m: Any, man: dict[str, Any],
                 skel: dict[str, Any], *, sid: str, now: datetime | None = None
                 ) -> tuple[dict[str, Any] | None, list[str]]:
@@ -291,8 +306,9 @@ def compile_row(row: Row | dict[str, Any], rule_id: str, m: Any, man: dict[str, 
     if unknown:
         return None, [f"unknown effect(s) {', '.join(sorted(set(unknown)))}"]
     want_rule = None if (row.not_rule or row.any_rule) else (row.rule or rule_id)
+    status = _known_status(row.status, m, row.rule or rule_id)
     expect: dict[str, Any] = {"rule": want_rule,
-                              "status": row.status, "effects": effects, "no_effects": list(row.no),
+                              "status": status, "effects": effects, "no_effects": list(row.no),
                               "cites": list(row.cite)}
     if row.not_rule:
         expect["not_rule"] = row.not_rule

@@ -63,6 +63,20 @@ _TYPES = {"string": str, "integer": int, "number": (int, float), "boolean": bool
           "array": list, "object": dict}
 
 
+def coerce_numbers(args: dict[str, Any], tool_schema: dict[str, Any], skip: set[str] | None = None
+                   ) -> dict[str, Any]:
+    """A digit string for an integer argument (e.g. an enum fact value "2") becomes an int. Never used
+    for money arguments (those must be integer cents computed by code)."""
+    s = tool_schema.get("inputSchema") or tool_schema.get("input_schema") or tool_schema
+    props = s.get("properties") or {}
+    out = dict(args)
+    for k, v in args.items():
+        t = (props.get(k) or {}).get("type")
+        if k not in (skip or set()) and t == "integer" and isinstance(v, str) and re.fullmatch(r"-?\d{1,9}", v.strip()):
+            out[k] = int(v.strip())
+    return out
+
+
 def schema_errors(args: dict[str, Any], tool_schema: dict[str, Any]) -> list[str]:
     s = tool_schema.get("inputSchema") or tool_schema.get("input_schema") or tool_schema
     props = s.get("properties") or {}

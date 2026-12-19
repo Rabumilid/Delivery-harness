@@ -201,6 +201,9 @@ def build_manifest(mold: Mold, prof: WorldProfile, hints: dict[str, dict[str, An
         props, required = _props(t)
         args: dict[str, Any] = {}
         for a in props:
+            if a in given and a not in (t.idempotency_arg,) and a not in t.money_args:
+                args[a] = f"${a}"              # the rule passes this argument itself: it wins
+                continue
             if hint.get(a) is not None:
                 args[a] = hint[a]
                 continue
