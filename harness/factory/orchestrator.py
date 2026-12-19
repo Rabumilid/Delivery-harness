@@ -342,9 +342,11 @@ class Orchestrator:
         if self.deploy_fn is None:
             ledger.finish(sid, "failed")
             return self._fail(row, "fallback", f"{reason}; no deployer configured")
+        repo_url, sha = await _release_commit(row, Path(pick["pack_dir"]), version, kind)
         try:
             await self.deploy_fn(order, Path(pick["pack_dir"]), version,
-                                 notes=f"fallback release ({kind}): {reason}"[:500])
+                                 notes=f"fallback release ({kind}): {reason}"[:500],
+                                 repo_url=repo_url, commit_sha=sha)
         except Exception as e:
             ledger.finish(sid, "failed")
             return self._fail(row, "fallback", f"{reason}; deploy failed: {type(e).__name__}: {e}"[:500])
@@ -353,6 +355,38 @@ class Orchestrator:
         row["artifacts"]["fallback"] = {"reason": reason, "release": kind}
         self._status(row, "fallback", f"fallback release {version} ({kind}): {reason}"[:2000])
         return row
+
+
+async def _release_commit(row: dict[str, Any], pack_dir: Path, version: str, kind: str) -> tuple[str, str]:
+    """A fallback release still needs a real commit (mark_build_complete rejects "unknown"): copy
+    the released pack into the product repo under release/<version>/, commit, push. On any git
+    failure, the product repo's last commit is used (logged)."""
+    a = row.get("artifacts") or {}
+    repo_url, sha = a.get("repo_url", ""), a.get("commit_sha", "")
+    repo_dir = Path(a["repo_dir"]) if a.get("repo_dir") else None
+    if repo_dir is None or not (repo_dir / ".git").exists():
+        return repo_url, sha
+    try:
+        import asyncio
+        import os
+        import shutil
+        from harness.factory.gitprovider import make_provider
+        dest = repo_dir / "release" / version
+        if dest.exists():
+            shutil.rmtree(dest)
+        shutil.copytree(pack_dir, dest, ignore=shutil.ignore_patterns("__pycache__", ".git"))
+        git = make_provider()
+        new_sha, _ = await asyncio.to_thread(git.commit, repo_dir, issue=None, run_id=row["order_id"],
+                                             stage="release", ledger_id="-",
+                                             body=f"release {version}: {kind}", paths=["release"])
+        if os.environ.get("FACTORY_PUSH", "1") != "0" and repo_url:
+            await asyncio.to_thread(git.push, repo_dir, ["main"])
+        sha = new_sha or sha
+        events.log("factory.release_commit", order_id=row["order_id"], version=version, sha=sha)
+    except Exception as e:
+        events.log("factory.release_commit_failed", order_id=row["order_id"], error=str(e)[:300],
+                   fallback_sha=sha, level="WARNING")
+    return repo_url, sha
 
 
 def unfinished() -> list[dict[str, Any]]:
