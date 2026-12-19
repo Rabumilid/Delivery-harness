@@ -428,3 +428,27 @@ def test_d79_unbound_descriptive_arg_gets_a_marked_default():
     args, issues = _d79({"reason_code": {"type": "string"}}, ["reason_code"],
                         hint={"credit": {"reason_code": "$lit.goodwill"}})
     assert args["reason_code"] == "goodwill" and not any(i.startswith("warn: default") for i in issues)
+
+
+def test_half_wired_delivery_kinds_are_fixed():
+    """Rehearsal 20: no entity_key, the ticket gathered by "ticket.id", customer/subscription read
+    from payload fields the delivery does not carry -> every delivery rejected."""
+    from harness.factory.agents.shapes import fix_kind_paths
+    m = {"delivery_kinds": [{"kind": "ticket.created", "entity": "ticket", "gather": [
+        {"role": "lookup.ticket", "args": {"ticket_id": "ticket.id"}, "as": "ticket"},
+        {"role": "lookup.customer", "args": {"customer_id": "$payload.customer_id"}, "as": "customer"},
+        {"role": "lookup.subscription", "args": {"subscription_id": "$payload.subscription_id"},
+         "as": "subscription"}]}]}
+    fields = {("ticket", "id"), ("ticket", "customer_id"), ("ticket", "subscription_id"), ("customer", "id")}
+    notes = fix_kind_paths(m, fields)
+    k = m["delivery_kinds"][0]
+    assert k["entity_key"] == "payload.ticket_id"
+    assert [g["args"] for g in k["gather"]] == [{"ticket_id": "$payload.ticket_id"},
+                                                {"customer_id": "ticket.customer_id"},
+                                                {"subscription_id": "ticket.subscription_id"}]
+    assert len(notes) == 4 and all(n.startswith("warn:") for n in notes)
+    assert fix_kind_paths(m, fields) == []                      # idempotent
+    # a correct kind is left alone
+    ok = {"delivery_kinds": [{"kind": "k", "entity": "t", "entity_key": "payload.ref",
+                              "gather": [{"role": "lookup.t", "args": {"id": "$payload.ref"}, "as": "t"}]}]}
+    assert fix_kind_paths(ok, {("t", "ref")}) == [] and ok["delivery_kinds"][0]["gather"][0]["args"] == {"id": "$payload.ref"}

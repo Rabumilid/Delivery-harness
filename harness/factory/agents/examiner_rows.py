@@ -254,6 +254,20 @@ def compile_row(row: Row | dict[str, Any], rule_id: str, m: Any, man: dict[str, 
         ek = kdef.entity_key.removeprefix("payload.") if kdef.entity_key.startswith("payload.") else ""
         if ek:
             payload[ek] = f"T-{rid}"[:40]
+            # the row names the entity's own id (e.g. ticket.id): deliver that id, so snapshot,
+            # effects and the row's expected args agree (each scenario runs in a fresh store)
+            ent_aliases = {kdef.entity} | {str(g.get("as")) for g in kdef.gather
+                                           if str(g.get("role") or "").split(".", 1)[-1] == kdef.entity}
+            for path, val in row.set.items():
+                a, _, f = path.removeprefix("snap.").partition(".")
+                if a in ent_aliases and f in ("id", ek) and isinstance(val, (str, int)) and str(val):
+                    payload[ek] = str(val)
+                    break
+            else:       # not set: the id the row's own expected effects use for that argument
+                ids = {str(f.args[ek]) for f in row.fx
+                       if isinstance(f.args.get(ek), (str, int)) and str(f.args[ek])}
+                if len(ids) == 1:
+                    payload[ek] = ids.pop()
         for path, val in row.set.items():
             p = path.removeprefix("snap.")
             if p.startswith("payload."):

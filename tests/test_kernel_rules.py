@@ -168,3 +168,21 @@ def test_money_calc_may_return_one_amount(ret):
     bad = CalcRegistry()
     bad.register("waiver")(lambda c: 0)
     assert _run(Engine(Mold.model_validate(MOLD), bad, TEMPLATES)).status == "with_person"
+
+
+def test_handoff_keeps_the_rules_own_note_and_reply_but_nothing_else():
+    """Rehearsal 20: a hand-off rule's explicit note (and reply) were dropped for the generic note."""
+    import copy
+    m = copy.deepcopy(MOLD)
+    m["rules"][0]["then"] = [{"handoff": "possible fraud"},
+                             {"effect": "note", "args": {"body": {"lit": "Fraud flag: to the risk team."}}},
+                             {"money": "waive", "calc": "waiver"}, {"reply": "too_late"},
+                             {"status": "with_person"}]
+    calcs = CalcRegistry()
+    calcs.register("waiver")(lambda c: {"lines": [{"line": "FEE", "amount": 100}], "total": 100})
+    p = Engine(Mold.model_validate(m), calcs, TEMPLATES).decide(
+        "invoice.disputed", {"reason": "billing_error", "fraud": True}, {"invoice": {"due_on": "2026-02-01"}},
+        {"waiver_limit_cents": 5000, "grace_days": 14}, NOW)
+    assert [e.action for e in p.effects] == ["note", "set_status", "reply"]
+    assert p.effects[0].params["body"] == "Fraud flag: to the risk team."
+    assert p.status == "with_person" and not any(e.action == "waive" for e in p.effects)

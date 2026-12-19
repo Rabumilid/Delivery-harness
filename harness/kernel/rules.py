@@ -453,8 +453,17 @@ class Engine:
         local = {"__rule_cites": cites}
         b = self.build(ctx, actions, local)
         if b.handoff_reason is not None:
-            return self.handoff_plan(ctx, b.handoff_reason, self._cites(cites, ctx.cites),
+            plan = self.handoff_plan(ctx, b.handoff_reason, self._cites(cites, ctx.cites),
                                      version, rule.id)
+            # the rule's own words survive a hand-off: its note replaces the generic one, its reply
+            # goes out; nothing else (no money, no other world change) runs on a hand-off
+            note_eff, reply_eff = self.mold.handoff.note_effect, self.mold.replies.effect
+            notes = [e for e in b.effects if e.action == note_eff and e.params.get("body")]
+            replies = [e for e in b.effects if e.action == reply_eff and reply_eff != note_eff]
+            if notes:
+                plan.effects = notes[:1] + [e for e in plan.effects if e.action != note_eff]
+            plan.effects += replies[:1]
+            return plan
         main_cites = list(ctx.cites)   # the fallback branch does not add to the plan's cites
         fallback: list[Effect] = []
         if rule.on_unavailable:

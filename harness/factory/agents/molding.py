@@ -16,7 +16,7 @@ import yaml
 from pydantic import ValidationError
 
 from harness import events
-from harness.factory.agents.shapes import coerce_mold_output, fix_near_names, schema_issues
+from harness.factory.agents.shapes import coerce_mold_output, fix_kind_paths, fix_near_names, schema_issues
 from harness.factory.agents import common as C
 from harness.factory.agents.common import Services
 from harness.factory.agents.critic import blocking, critique
@@ -171,6 +171,8 @@ def _evaluate(d: dict[str, Any], prof) -> tuple[Mold | None, dict[str, Any], lis
     coerce_mold_output(d)
     _declare_world_webhooks(d, prof)
     notes = fix_near_names(d["mold"]) if isinstance(d.get("mold"), dict) else []
+    if isinstance(d.get("mold"), dict):
+        notes += fix_kind_paths(d["mold"], {(f.entity, f.path) for f in getattr(prof, "schema_map", []) or []})
     mold_dict = d.get("mold") or {}
     try:
         m0 = _validate_scalars(mold_dict)

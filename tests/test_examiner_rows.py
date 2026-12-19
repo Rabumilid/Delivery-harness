@@ -122,3 +122,15 @@ def test_gate_check_catches_duplicates_injection_and_out_of_limit_rule():
     assert not ok
     text = " | ".join(why)
     assert "happened 2 times" in text and "customer text reached" in text and "outside its limit" in text
+
+
+def test_the_rows_own_entity_id_is_delivered():
+    """Rehearsal 20: rows expecting effects on "T1" failed because the gate delivered "T-<scenario>"."""
+    sc, _ = R.compile_row({**VISIT, "set": {**VISIT["set"], "claim.claim_id": "C7"}}, "W1-visit", M, MAN,
+                          SKEL, sid="s-id1")
+    assert sc["steps"][0]["payload"]["claim_id"] == "C7"
+    sc, _ = R.compile_row({**VISIT, "fx": [{"e": "book_visit", "args": {"claim_id": "C8"}}]}, "W1-visit",
+                          M, MAN, SKEL, sid="s-id2")
+    assert sc["steps"][0]["payload"]["claim_id"] == "C8"
+    sc, _ = R.compile_row(VISIT, "W1-visit", M, MAN, SKEL, sid="s-id3")
+    assert sc["steps"][0]["payload"]["claim_id"] == "T-s-id3"

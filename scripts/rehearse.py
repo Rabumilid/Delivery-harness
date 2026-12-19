@@ -98,7 +98,7 @@ async def main() -> int:
         released.update(pick)
         return StageResult("ok", {"version": pick.get("version")}, note=f"(stub) would release {pick}")
 
-    async def fallback_stub(order, pack_dir, version, notes=""):
+    async def fallback_stub(order, pack_dir, version, notes="", **_kw):
         released.update({"fallback": True, "pack_dir": str(pack_dir), "version": version, "notes": notes})
 
     stages = {**agents.stages(), "gating": gate.gating, "deploying": deploy_stub}

@@ -717,3 +717,51 @@ def coerce_mold_output(d: Any) -> Any:
             ap["on_reject"] = [{x: "approval rejected"} if isinstance(x, str) and x in ("handoff", "note")
                                else x for x in ap["on_reject"]]
     return d
+
+
+def fix_kind_paths(m: dict[str, Any], fields: set[tuple[str, str]]) -> list[str]:
+    """Delivery kinds the mold writer left half-wired (rehearsal 20: every delivery rejected):
+    - no entity_key -> "payload.<entity>_id" (the delivery convention; the safe pack uses it too);
+    - a gather arg naming a record not gathered yet ("ticket.id" while gathering the ticket) -> the
+      entity key when it asks for that record's id;
+    - "$payload.<f>" where the payload carries only the entity id but an earlier gathered record has
+      that field (per the profile) -> "<alias>.<f>".
+    Returns warn: notes."""
+    notes: list[str] = []
+    for k in m.get("delivery_kinds") or []:
+        if not isinstance(k, dict):
+            continue
+        ent = str(k.get("entity") or "")
+        if ent and not k.get("entity_key"):
+            k["entity_key"] = f"payload.{ent}_id"
+            notes.append(f"warn: kind {k.get('kind')}: entity_key defaulted to payload.{ent}_id")
+        key = str(k.get("entity_key") or "")
+        key_field = key[len("payload."):] if key.startswith("payload.") else ""
+        seen: dict[str, str] = {}                       # alias gathered so far -> entity
+        for g in k.get("gather") or []:
+            if not isinstance(g, dict):
+                continue
+            g_ent = str(g.get("role") or "").split(".", 1)[-1]
+            alias = str(g.get("as") or g_ent)
+            for a, src in list((g.get("args") or {}).items()):
+                if not isinstance(src, str):
+                    continue
+                s = src[1:] if src.startswith("$") and "." in src else src
+                head, _, field = s.partition(".")
+                if not field:
+                    continue
+                if head == "payload":
+                    if field == key_field:
+                        continue
+                    hits = [al for al, e in seen.items() if (e, field) in fields]
+                    if len(hits) == 1:
+                        g["args"][a] = f"{hits[0]}.{field}"
+                        notes.append(f"warn: kind {k.get('kind')}: gather {alias}.{a} reads "
+                                     f"{hits[0]}.{field} (not in the delivery payload)")
+                elif head not in seen and head in (alias, ent) and key and \
+                        field in ("id", f"{head}_id", key_field):
+                    g["args"][a] = f"${key}"
+                    notes.append(f"warn: kind {k.get('kind')}: gather {alias}.{a} reads ${key} "
+                                 f"({head} is not gathered yet)")
+            seen[alias] = g_ent
+    return notes

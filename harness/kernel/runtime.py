@@ -161,9 +161,13 @@ class Kernel:
         return res
 
     def _entity(self, kdef: Any, payload: dict[str, Any]) -> str:
-        path = kdef.entity_key or "payload.id"
-        v = get_path({"payload": payload}, path)
-        return str(v) if isinstance(v, (str, int)) and str(v) else ""
+        paths = [kdef.entity_key] if kdef.entity_key else \
+            ([f"payload.{kdef.entity}_id"] if kdef.entity else []) + ["payload.id"]
+        for path in paths:      # no key in the mold: the delivery convention <entity>_id, then id
+            v = get_path({"payload": payload}, path)
+            if isinstance(v, (str, int)) and str(v):
+                return str(v)
+        return ""
 
     def _memo_answer(self, memo: dict[str, Any]) -> dict[str, Any]:
         return {"status": "deferred" if memo["state"] == "waiting_approval" else "handled",

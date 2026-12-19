@@ -200,3 +200,14 @@ def test_gather_source_with_a_dollar_reads_the_snapshot():
     assert _arg_value("$snap.ticket.sub", snap) == "S1"
     assert _arg_value("snapshot.ticket.sub", snap) == "S1"
     assert _arg_value("$today", {"payload": {"today": "2026-01-01"}}) == "2026-01-01"
+
+
+def test_entity_falls_back_to_the_delivery_convention():
+    from types import SimpleNamespace as NS
+
+    from harness.kernel.runtime import Kernel
+    k = object.__new__(Kernel)
+    assert k._entity(NS(entity_key="", entity="ticket"), {"order_id": "O-2", "ticket_id": "T-2"}) == "T-2"
+    assert k._entity(NS(entity_key="", entity="ticket"), {"id": "X"}) == "X"
+    assert k._entity(NS(entity_key="payload.ref", entity="ticket"), {"ticket_id": "T-2"}) == ""
+    assert k._entity(NS(entity_key="", entity=""), {"ticket_id": "T-2"}) == ""
